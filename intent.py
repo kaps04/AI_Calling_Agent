@@ -1,4 +1,3 @@
-
 # ===================================
 # 1. IMPORT LIBRARIES
 # ===================================
@@ -8,267 +7,817 @@ import ollama
 
 
 # ===================================
-# 2. DEFINE LLM CONFIGURATION
+# 2. DEFINE CONFIGURATION
 # ===================================
 
 MODEL = "qwen2.5:1.5b"
 
-
-# ===================================
-# 3. DEFINE VALID INTENTS
-# ===================================
-
-VALID_INTENTS = [
+VALID_INTENTS = {
     "order_status",
     "refund",
     "business_hours",
     "human_support",
     "general",
     "chitchat",
-    "clarification"
-]
-
-
-# ===================================
-# 4. DEFINE COMMON CONVERSATION WORDS
-# ===================================
-
-# Handle common greetings and casual conversation
-# without calling the LLM.
-
-CHITCHAT_MESSAGES = {
-    "hi",
-    "hello",
-    "hey",
-    "good morning",
-    "good afternoon",
-    "good evening",
-    "how are you",
-    "nice to meet you",
-    "thank you",
-    "thanks",
-    "thank you very much",
-    "goodbye",
-    "bye",
-    "see you",
-    "okay",
-    "ok"
-}
-
-
-# Handle common incomplete messages.
-
-CLARIFICATION_MESSAGES = {
-    "something",
-    "what",
-    "yes",
-    "no",
-    "help",
-    "i need help",
-    "i have a question",
-    "asdf",
-    "asdfgh"
+    "clarification",
+    "customer_registration",
+    "customer_lookup",
+    "customer_update",
+    "support_ticket",
+    "business_request"
 }
 
 
 # ===================================
-# 5. RULE-BASED CLASSIFICATION
+# 3. NORMALIZE CUSTOMER MESSAGE
 # ===================================
 
-def rule_based_intent(message):
+def normalize_message(message):
 
-    # Convert the message into lowercase.
+    text = message.lower().strip()
 
-    cleaned = message.lower().strip()
+    text = text.replace("’", "'")
 
-    # Remove punctuation and extra spaces.
+    text = re.sub(r"\s+", " ", text)
 
-    cleaned = cleaned.strip(".,!?")
-
-    cleaned = " ".join(cleaned.split())
-
-    # Handle empty messages.
-
-    if not cleaned:
-
-        return "clarification"
+    return text.strip(" .!?,")
 
 
-    # -----------------------------------
-    # DETECT CASUAL CONVERSATION
-    # -----------------------------------
+# ===================================
+# 4. MATCH REGULAR EXPRESSIONS
+# ===================================
 
-    if cleaned in CHITCHAT_MESSAGES:
+def matches_patterns(text, patterns):
 
-        return "chitchat"
+    return any(
+        re.search(pattern, text)
+        for pattern in patterns
+    )
 
 
-    # -----------------------------------
-    # DETECT UNCLEAR MESSAGES
-    # -----------------------------------
+# ===================================
+# 5. DETECT CUSTOMER MANAGEMENT INTENT
+# ===================================
 
-    if cleaned in CLARIFICATION_MESSAGES:
-
-        return "clarification"
-
+def detect_customer_intent(text):
 
     # -----------------------------------
-    # DETECT EXPLICIT ORDER IDS
+    # CUSTOMER REGISTRATION
     # -----------------------------------
 
-    if re.fullmatch(r"ord-\d+", cleaned):
+    registration_patterns = [
 
-        return "order_status"
+        r"^register$",
 
+        r"\bregister as (?:a )?(?:new )?customer\b",
+
+        r"\bregister (?:me|myself)\b",
+
+        r"\bregister (?:a )?new account\b",
+
+        r"\b(?:register|create|open) "
+        r"(?:a |my )?(?:new )?(?:customer )?account\b",
+
+        r"\bsign up\b",
+
+        r"\bsign me up\b",
+
+        r"\bbecome (?:a )?(?:new )?customer\b",
+
+        r"\bnew customer registration\b"
+
+    ]
+
+    if matches_patterns(text, registration_patterns):
+
+        return "customer_registration"
 
     # -----------------------------------
-    # DETECT STANDALONE NUMBERS
+    # CUSTOMER PROFILE UPDATE
     # -----------------------------------
 
-    # Without conversation context, a number
-    # alone does not establish an intent.
+    update_patterns = [
 
-    if cleaned.isdigit():
+        r"\b(?:update|change|modify|edit)\b.*"
+        r"\b(?:email|phone|mobile|name|profile|"
+        r"account details|customer information|"
+        r"account information|contact information)\b"
 
-        return "clarification"
+    ]
 
+    if matches_patterns(text, update_patterns):
 
-    # No rule matched.
-    # Use the LLM for classification.
+        return "customer_update"
+
+    # -----------------------------------
+    # CUSTOMER ACCOUNT LOOKUP
+    # -----------------------------------
+
+    lookup_patterns = [
+
+        r"\b(?:find|check|retrieve|show|view|"
+        r"look up|access)\b.*"
+        r"\b(?:account|profile|customer details)\b",
+
+        r"\bmy customer id\b",
+
+        r"\bmy customer number\b",
+
+        r"\bmy account info(?:rmation)?\b",
+
+        r"\bmy account details\b",
+
+        r"\bmy customer info(?:rmation)?\b",
+
+        r"\bverify my identity\b",
+
+        r"\bverify my account\b",
+
+        r"\bdo i have an account\b",
+
+        r"\bam i (?:already )?registered\b",
+
+        r"^cus-(?:[0-9]+|[a-f0-9]{32})$"
+
+    ]
+
+    if matches_patterns(text, lookup_patterns):
+
+        return "customer_lookup"
 
     return None
 
 
 # ===================================
-# 6. DEFINE CLASSIFICATION PROMPT
+# 6. DETECT SUPPORT TICKET INTENT
 # ===================================
 
-SYSTEM_PROMPT = """
-Classify the customer message into exactly one label.
+def detect_ticket_intent(text):
+
+    ticket_patterns = [
+
+        r"\b(?:create|open|raise|submit) "
+        r"(?:a )?(?:support )?ticket\b",
+
+        r"\breport (?:a |an )?(?:problem|issue)\b",
+
+        r"\b(?:file|make) (?:a )?complaint\b",
+
+        r"\b(?:my )?(?:support )?ticket status\b",
+
+        r"\bstatus of my (?:support )?ticket\b",
+
+        r"\b(?:check|track) my (?:support )?ticket\b",
+
+        r"\b(?:show|list) (?:my )?(?:support )?tickets\b",
+
+        r"\bmy (?:support )?tickets\b",
+
+        r"\b(?:my )?latest ticket\b",
+
+        r"\btkt-[a-f0-9]{12}\b"
+
+    ]
+
+    if matches_patterns(text, ticket_patterns):
+
+        return "support_ticket"
+
+    return None
+
+
+# ===================================
+# 7. DETECT APPOINTMENT AND SALES INTENT
+# ===================================
+
+def detect_business_intent(text):
+
+    # -----------------------------------
+    # APPOINTMENT REQUESTS
+    # -----------------------------------
+
+    appointment_patterns = [
+
+        r"\b(?:book|schedule|request|arrange) "
+        r"(?:an? )?(?:appointment|consultation|meeting)\b",
+
+        r"\b(?:want|need|would like) "
+        r"(?:an? )?(?:appointment|consultation|meeting)\b",
+
+        r"^appointment$",
+
+        r"^consultation$"
+
+    ]
+
+    if matches_patterns(text, appointment_patterns):
+
+        return "business_request"
+
+    # -----------------------------------
+    # SALES AND LEAD GENERATION
+    # -----------------------------------
+
+    sales_patterns = [
+
+        r"\binterested in (?:your|buying|purchasing)\b",
+
+        r"\b(?:request|get|need|want) "
+        r"(?:a )?(?:sales quote|quotation|price quote)\b",
+
+        r"\bcontact (?:your )?sales team\b",
+
+        r"\bspeak (?:to|with) (?:your )?sales team\b",
+
+        r"\btalk (?:to|with) (?:your )?sales team\b",
+
+        r"\bhave a sales inquiry\b",
+
+        r"\bsales inquiry\b",
+
+        r"\bsales enquiry\b"
+
+    ]
+
+    if matches_patterns(text, sales_patterns):
+
+        return "business_request"
+
+    return None
+
+
+# ===================================
+# 8. RULE-BASED INTENT CLASSIFICATION
+# ===================================
+
+def rule_based_intent(message):
+
+    text = normalize_message(message)
+
+    # -----------------------------------
+    # EMPTY OR UNCLEAR MESSAGES
+    # -----------------------------------
+
+    if not text:
+
+        return "clarification"
+
+    clarification_messages = {
+
+        "yes",
+        "no",
+        "okay",
+        "ok",
+        "sure",
+        "maybe",
+        "cancel",
+        "stop",
+        "help",
+        "what",
+        "hmm",
+        "i don't know"
+
+    }
+
+    if text in clarification_messages:
+
+        return "clarification"
+
+    # -----------------------------------
+    # GREETINGS AND CHITCHAT
+    # -----------------------------------
+
+    greetings = {
+
+        "hi",
+        "hello",
+        "hey",
+        "good morning",
+        "good afternoon",
+        "good evening",
+        "how are you",
+        "how are you doing",
+        "thank you",
+        "thanks",
+        "who are you",
+        "bye",
+        "goodbye"
+
+    }
+
+    if text in greetings:
+
+        return "chitchat"
+
+    # -----------------------------------
+    # NEGATED BUSINESS REQUESTS
+    # -----------------------------------
+
+    # Prevent obvious negative or cancellation
+    # commands from starting a new workflow.
+
+    negative_patterns = [
+
+        r"\b(?:don't|do not|never)\s+"
+        r"(?:want to\s+)?"
+        r"(?:register|sign up|create|open|update|"
+        r"change|book|schedule|submit|report)\b",
+
+        r"^(?:cancel|stop)\b"
+
+    ]
+
+    if matches_patterns(text, negative_patterns):
+
+        return "clarification"
+
+    # -----------------------------------
+    # HUMAN SUPPORT REQUESTS
+    # -----------------------------------
+
+    human_patterns = [
+
+        r"\b(?:speak|talk) (?:to|with) "
+        r"(?:a |an )?(?:human|real person|human agent|"
+        r"representative|agent)\b",
+
+        r"\bhuman representative\b",
+
+        r"\btransfer me\b",
+
+        r"\bconnect me to (?:a )?human\b",
+
+        r"\bi want a human\b"
+
+    ]
+
+    if matches_patterns(text, human_patterns):
+
+        return "human_support"
+
+    # -----------------------------------
+    # SUPPORT TICKET REQUESTS
+    # -----------------------------------
+
+    ticket_intent = detect_ticket_intent(text)
+
+    if ticket_intent:
+
+        return ticket_intent
+
+    # -----------------------------------
+    # CUSTOMER MANAGEMENT REQUESTS
+    # -----------------------------------
+
+    customer_intent = detect_customer_intent(text)
+
+    if customer_intent:
+
+        return customer_intent
+
+    # -----------------------------------
+    # APPOINTMENT AND SALES REQUESTS
+    # -----------------------------------
+
+    business_intent = detect_business_intent(text)
+
+    if business_intent:
+
+        return business_intent
+
+    # -----------------------------------
+    # ORDER IDENTIFIERS
+    # -----------------------------------
+
+    if re.fullmatch(r"ord[\s-]*\d+", text):
+
+        return "order_status"
+
+    # A number alone requires conversation
+    # context to identify its purpose.
+
+    if re.fullmatch(r"\d+", text):
+
+        return "clarification"
+
+    # -----------------------------------
+    # REFUND REQUESTS
+    # -----------------------------------
+
+    refund_patterns = [
+
+        r"\brefund\b",
+
+        r"\brefund policy\b",
+
+        r"\breturn policy\b",
+
+        r"\breturn (?:my|the|a) (?:item|product|order)\b",
+
+        r"\bmoney back\b"
+
+    ]
+
+    if matches_patterns(text, refund_patterns):
+
+        return "refund"
+
+    # -----------------------------------
+    # ORDER STATUS REQUESTS
+    # -----------------------------------
+
+    order_patterns = [
+
+        r"\border status\b",
+
+        r"\bstatus of my order\b",
+
+        r"\btrack (?:my|the) (?:order|package)\b",
+
+        r"\bwhere is my (?:order|package)\b",
+
+        r"\bcheck my order\b",
+
+        r"\bwhen will my order arrive\b",
+
+        r"\bhas my order shipped\b",
+
+        r"\bhas my order been delivered\b",
+
+        r"\bord[\s-]*\d+\b"
+
+    ]
+
+    if matches_patterns(text, order_patterns):
+
+        return "order_status"
+
+    # -----------------------------------
+    # BUSINESS HOURS REQUESTS
+    # -----------------------------------
+
+    hours_patterns = [
+
+        r"\bbusiness hours\b",
+
+        r"\bopening hours\b",
+
+        r"\bworking hours\b",
+
+        r"\boperating hours\b",
+
+        r"\bwhen (?:do|are) you open\b",
+
+        r"\bwhen do you close\b",
+
+        r"\bwhat time do you (?:open|close)\b",
+
+        r"\bare you open\b",
+
+        r"\bopen on (?:weekends|saturday|sunday)\b"
+
+    ]
+
+    if matches_patterns(text, hours_patterns):
+
+        return "business_hours"
+
+    # -----------------------------------
+    # GENERAL COMPANY INFORMATION
+    # -----------------------------------
+
+    general_patterns = [
+
+        r"\bpaypal\b",
+
+        r"\bpayment methods?\b",
+
+        r"\bpayment options?\b",
+
+        r"\bcredit cards?\b",
+
+        r"\bshipping (?:cost|fee|policy|options|time)\b",
+
+        r"\bdelivery (?:cost|fee|policy|options|time)\b",
+
+        r"\bfree shipping\b",
+
+        r"\bexpress shipping\b",
+
+        r"\bcash on delivery\b"
+
+    ]
+
+    if matches_patterns(text, general_patterns):
+
+        return "general"
+
+    # Use the LLM if no rule matches.
+
+    return None
+
+
+# ===================================
+# 9. LLM-BASED INTENT CLASSIFICATION
+# ===================================
+
+def llm_based_intent(message):
+
+    system_prompt = """
+
+You are an intent classifier for an AI business
+calling agent.
+
+Classify the customer message into exactly
+one of the following intents:
 
 order_status:
-Tracking or checking a specific order.
+Tracking an existing order or checking delivery.
 
 refund:
-Refunds, returns or cancellations.
+Questions about refunds, returns and refund policies.
 
 business_hours:
-Opening hours and customer support availability.
+Questions about opening and closing times.
 
 human_support:
-Requests to speak to a human or manager.
+Requests to speak with a human representative.
 
 general:
-Clear business questions about products,
-payment methods, shipping policies or services.
+Company policies, payment methods, shipping
+information and other business questions.
 
 chitchat:
-Greetings, thanks, farewells and casual conversation.
+Greetings, thanks and casual conversation.
 
 clarification:
-Unclear, incomplete or meaningless messages.
+Unclear, incomplete, negated or ambiguous requests.
+
+customer_registration:
+Registering or creating a new customer account.
+
+customer_lookup:
+Finding an existing account, retrieving a customer
+ID or verifying customer identity.
+
+customer_update:
+Changing existing customer account information.
+
+support_ticket:
+Creating support tickets, reporting complaints,
+checking ticket status or listing support tickets.
+
+business_request:
+Requesting appointments, consultations, meetings,
+sales quotes or recording sales inquiries.
 
 Examples:
 
-Where is my order? -> order_status
-I want my money back -> refund
-When do you open? -> business_hours
-Connect me with a human -> human_support
-Do you accept PayPal? -> general
-How much does shipping cost? -> general
-Hello -> chitchat
-Nice to meet you -> chitchat
-I need help -> clarification
-adsfr -> clarification
-xyzabc -> clarification
-500 -> clarification
+"Where is my order?" -> order_status
 
-Return only the category label.
-Do not repeat the customer message.
-Do not explain.
-Do not answer the customer question.
+"What is your refund policy?" -> refund
+
+"When do you open?" -> business_hours
+
+"I want to speak with a human" -> human_support
+
+"Do you accept PayPal?" -> general
+
+"Hello" -> chitchat
+
+"Maybe" -> clarification
+
+"I want to register" -> customer_registration
+
+"What is my customer ID?" -> customer_lookup
+
+"Change my phone number" -> customer_update
+
+"Create a support ticket" -> support_ticket
+
+"Check my ticket status" -> support_ticket
+
+"Book an appointment" -> business_request
+
+"I am interested in your products" -> business_request
+
+Return only the exact intent label.
+
+Do not explain your answer.
+
 """
+
+    try:
+
+        result = ollama.chat(
+
+            model=MODEL,
+
+            messages=[
+
+                {
+                    "role": "system",
+                    "content": system_prompt
+                },
+
+                {
+                    "role": "user",
+                    "content": message
+                }
+
+            ],
+
+            options={
+
+                "temperature": 0,
+
+                "num_predict": 24
+
+            }
+
+        )
+
+        intent = (
+
+            result["message"]["content"]
+
+            .strip()
+
+            .lower()
+
+            .strip("'\". ")
+
+        )
+
+        if intent in VALID_INTENTS:
+
+            print("[LLM INTENT]", intent)
+
+            return intent
+
+        print("[LLM INTENT] Invalid classification")
+
+        return "clarification"
+
+    except Exception as error:
+
+        print(
+
+            "[INTENT ERROR]",
+
+            type(error).__name__
+
+        )
+
+        return "clarification"
 
 
 # ===================================
-# 7. CLASSIFY CUSTOMER INTENT
+# 10. MAIN INTENT CLASSIFIER
 # ===================================
 
 def classify_intent(message):
 
-    # First attempt rule-based classification.
+    if not isinstance(message, str):
 
-    rule_intent = rule_based_intent(message)
+        return "clarification"
 
-    if rule_intent is not None:
+    if not message.strip():
 
-        print("[RULE] Detected intent:", rule_intent)
+        return "clarification"
 
-        return rule_intent
+    # First use deterministic rules.
+    # This avoids unnecessary LLM latency.
 
+    intent = rule_based_intent(message)
 
-    # -----------------------------------
-    # LLM-BASED CLASSIFICATION
-    # -----------------------------------
+    if intent:
 
-    print("[LLM] Classifying customer message...")
-
-    response = ollama.chat(
-        model=MODEL,
-        messages=[
-            {
-                "role": "system",
-                "content": SYSTEM_PROMPT
-            },
-            {
-                "role": "user",
-                "content": message
-            }
-        ],
-        options={
-            "temperature": 0,
-            "num_predict": 16
-        }
-    )
-
-
-    # -----------------------------------
-    # NORMALIZE LLM OUTPUT
-    # -----------------------------------
-
-    intent = response["message"]["content"]
-
-    intent = intent.strip().lower()
-
-    intent = intent.strip("`'\".! ")
-
-
-    # -----------------------------------
-    # VALIDATE LLM OUTPUT
-    # -----------------------------------
-
-    if intent in VALID_INTENTS:
+        print("[RULE INTENT]", intent)
 
         return intent
 
+    # Use the local LLM for unfamiliar requests.
 
-    # If the model generates an invalid category,
-    # request clarification instead of using RAG.
-
-    print("[WARNING] Invalid intent:", intent)
-
-    return "clarification"
+    return llm_based_intent(message)
 
 
 # ===================================
-# 8. TEST INTENT CLASSIFICATION
+# 11. AUTOMATED RULE-BASED TESTS
+# ===================================
+
+def run_tests():
+
+    test_cases = [
+
+        ("Hello", "chitchat"),
+
+        ("Thank you", "chitchat"),
+
+        ("Where is my order?", "order_status"),
+
+        ("ORD-101", "order_status"),
+
+        ("What is your refund policy?", "refund"),
+
+        ("What time do you open?", "business_hours"),
+
+        ("Do you accept PayPal?", "general"),
+
+        ("I want to speak with a human", "human_support"),
+
+        ("Register me", "customer_registration"),
+
+        ("Create a new account", "customer_registration"),
+
+        ("I want to check my account", "customer_lookup"),
+
+        ("What is my customer ID?", "customer_lookup"),
+
+        ("Update my phone number", "customer_update"),
+
+        ("Change my name", "customer_update"),
+
+        ("Create a support ticket", "support_ticket"),
+
+        ("I want to report a problem", "support_ticket"),
+
+        ("Check my ticket status", "support_ticket"),
+
+        ("Show my support tickets", "support_ticket"),
+
+        ("I want to book an appointment", "business_request"),
+
+        ("Schedule a consultation", "business_request"),
+
+        ("I am interested in your products", "business_request"),
+
+        ("I want a sales quote", "business_request"),
+
+        ("I want to contact your sales team", "business_request"),
+
+        ("I do not want to register", "clarification"),
+
+        ("Do not create a ticket", "clarification"),
+
+        ("No", "clarification"),
+
+        ("123456", "clarification")
+
+    ]
+
+    passed = 0
+
+    print("\nINTENT CLASSIFICATION TESTS")
+
+    print("=" * 60)
+
+    for message, expected in test_cases:
+
+        actual = rule_based_intent(message)
+
+        success = actual == expected
+
+        if success:
+
+            passed += 1
+
+        print(
+
+            f"{'PASS' if success else 'FAIL'} | "
+
+            f"{message} | "
+
+            f"Expected: {expected} | "
+
+            f"Actual: {actual}"
+
+        )
+
+    print("=" * 60)
+
+    print(f"Passed: {passed}/{len(test_cases)}")
+
+    return passed == len(test_cases)
+
+
+# ===================================
+# 12. INDEPENDENT TESTING
 # ===================================
 
 if __name__ == "__main__":
 
-    print("Hybrid AI Intent Classification System")
-    print("Model:", MODEL)
-    print("Type 'exit' to stop.")
+    import sys
+
+    if "--test" in sys.argv:
+
+        sys.exit(0 if run_tests() else 1)
+
+    run_tests()
+
+    print("\nINTERACTIVE INTENT CLASSIFIER")
+
+    print("Type exit to close.")
 
     while True:
 
@@ -278,6 +827,10 @@ if __name__ == "__main__":
 
             break
 
+        if not message:
+
+            continue
+
         intent = classify_intent(message)
 
-        print("[INTENT]", intent)
+        print("Detected intent:", intent)

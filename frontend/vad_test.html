@@ -1,0 +1,256 @@
+
+<!DOCTYPE html>
+
+<html lang="en">
+
+<head>
+
+    <meta charset="UTF-8">
+
+    <title>Browser VAD Test</title>
+
+    <style>
+
+        body {
+            background: #0f172a;
+            color: white;
+            font-family: Arial, sans-serif;
+            text-align: center;
+            padding: 40px;
+        }
+
+        button {
+            padding: 12px 24px;
+            margin: 10px;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            font-size: 16px;
+        }
+
+        button:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+
+        #start {
+            background: #2563eb;
+            color: white;
+        }
+
+        #stop {
+            background: #dc2626;
+            color: white;
+        }
+
+        #status {
+            color: #93c5fd;
+            font-size: 24px;
+        }
+
+        #energy {
+            font-size: 32px;
+        }
+
+        progress {
+            width: 300px;
+            max-width: 100%;
+            height: 25px;
+            accent-color: #22c55e;
+        }
+
+    </style>
+
+</head>
+
+<body>
+
+    <h1>Browser Voice Activity Detection</h1>
+
+    <p>Independent microphone detection test</p>
+
+    <button id="start">
+
+        Start Listening
+
+    </button>
+
+    <button id="stop" disabled>
+
+        Stop Listening
+
+    </button>
+
+    <h2 id="status">Ready</h2>
+
+    <p>Microphone RMS Energy</p>
+
+    <p id="energy">0.0000</p>
+
+    <progress
+        id="meter"
+        value="0"
+        max="0.1"
+    ></progress>
+
+
+    <script type="module">
+
+        // ===================================
+        // 1. IMPORT VAD MODULE
+        // ===================================
+
+        import { createVAD } from "./src/vad.js";
+
+
+        // ===================================
+        // 2. DEFINE VARIABLES
+        // ===================================
+
+        let stream = null;
+
+        let vad = null;
+
+        const startButton =
+            document.getElementById("start");
+
+        const stopButton =
+            document.getElementById("stop");
+
+        const status =
+            document.getElementById("status");
+
+        const energyDisplay =
+            document.getElementById("energy");
+
+        const meter =
+            document.getElementById("meter");
+
+
+        // ===================================
+        // 3. START MICROPHONE LISTENING
+        // ===================================
+
+        startButton.onclick = async () => {
+
+            startButton.disabled = true;
+
+            try {
+
+                // Request microphone permission.
+
+                stream =
+                    await navigator.mediaDevices
+                        .getUserMedia({
+
+                            audio: {
+                                echoCancellation: true,
+                                noiseSuppression: true
+                            }
+
+                        });
+
+                status.textContent = "Listening...";
+
+
+                // Create our VAD detector.
+
+                vad = await createVAD(stream, {
+
+                    onSpeechStart: () => {
+
+                        status.textContent =
+                            "Speech Detected";
+
+                        status.style.color =
+                            "#22c55e";
+
+                    },
+
+                    onSpeechEnd: () => {
+
+                        status.textContent =
+                            "End of Speech Detected";
+
+                        status.style.color =
+                            "#f59e0b";
+
+                    },
+
+                    onEnergy: energy => {
+
+                        energyDisplay.textContent =
+                            energy.toFixed(4);
+
+                        meter.value = energy;
+
+                    }
+
+                });
+
+                stopButton.disabled = false;
+
+            } catch (error) {
+
+                stream?.getTracks().forEach(
+                    track => track.stop()
+                );
+
+                stream = null;
+
+                status.textContent =
+                    error.message;
+
+                startButton.disabled = false;
+
+                console.error(error);
+
+            }
+        };
+
+
+        // ===================================
+        // 4. STOP MICROPHONE LISTENING
+        // ===================================
+
+        stopButton.onclick = async () => {
+
+            stopButton.disabled = true;
+
+            try {
+
+                if (vad) {
+
+                    await vad.stop();
+
+                }
+
+            } finally {
+
+                stream?.getTracks().forEach(
+                    track => track.stop()
+                );
+
+                vad = null;
+
+                stream = null;
+
+                status.textContent = "Stopped";
+
+                status.style.color = "#93c5fd";
+
+                energyDisplay.textContent =
+                    "0.0000";
+
+                meter.value = 0;
+
+                startButton.disabled = false;
+
+            }
+        };
+
+    </script>
+
+</body>
+
+</html>

@@ -1,18 +1,23 @@
-
 // ===================================
 // 1. IMPORT LIBRARIES
 // ===================================
 
 import { useState, useEffect, useRef } from "react";
 
+import { recordUntilSilence } from "./audioRecorder.js";
+
 import "./App.css";
 
 
 // ===================================
-// 2. DEFINE API CONFIGURATION
+// 2. DEFINE CONFIGURATION
 // ===================================
 
 const API_URL = "http://127.0.0.1:8000";
+
+const GREETING =
+    "Hello! I am your AI customer support assistant. " +
+    "How can I help you today?";
 
 
 // ===================================
@@ -30,19 +35,17 @@ function App() {
     const [messages, setMessages] = useState([
         {
             role: "agent",
-            text: "Hello! How can I help you today?"
+            text: GREETING
         }
     ]);
 
-    // Conversation session ID.
+    // Conversation information.
 
     const [sessionId, setSessionId] = useState(null);
 
-    // Detected customer intent.
-
     const [intent, setIntent] = useState("-");
 
-    // Latency measurements.
+    // Latency monitoring.
 
     const [latency, setLatency] = useState(0);
 
@@ -52,58 +55,42 @@ function App() {
 
     // Application status.
 
-    const [loading, setLoading] = useState(false);
-
     const [backendOnline, setBackendOnline] = useState(false);
+
+    const [loading, setLoading] = useState(false);
 
     const [error, setError] = useState("");
 
-    // Voice recording status.
+    // Voice conversation status.
 
-    const [recording, setRecording] = useState(false);
+    const [callActive, setCallActive] = useState(false);
 
     const [voiceStatus, setVoiceStatus] = useState("Ready");
 
-    // Enable spoken AI responses.
-
     const [voiceEnabled, setVoiceEnabled] = useState(true);
+
+    // Call duration and microphone energy.
+
+    const [callDuration, setCallDuration] = useState(0);
+
+    const [audioEnergy, setAudioEnergy] = useState(0);
 
 
     // ===================================
     // 4. DEFINE REFERENCES
     // ===================================
 
-    // Automatic conversation scrolling.
-
     const messagesEndRef = useRef(null);
 
-    // Store the browser audio recorder.
-
-    const mediaRecorderRef = useRef(null);
-
-    // Store captured audio chunks.
-
-    const audioChunksRef = useRef([]);
-
-    // Store the microphone stream.
+    const sessionRef = useRef(null);
 
     const streamRef = useRef(null);
 
-    // Store the currently playing audio.
-
-    const audioRef = useRef(null);
-
-    // Store the temporary browser audio URL.
-
-    const audioUrlRef = useRef(null);
-
-    // Prevent overlapping operations.
+    const controllerRef = useRef(null);
 
     const busyRef = useRef(false);
 
-    // Prevent recording callbacks after unmount.
-
-    const activeRef = useRef(true);
+    const callStartRef = useRef(null);
 
 
     // ===================================
@@ -117,7 +104,10 @@ function App() {
             try {
 
                 const response = await fetch(
-                    `${API_URL}/health`
+                    `${API_URL}/health`,
+                    {
+                        signal: AbortSignal.timeout(4000)
+                    }
                 );
 
                 setBackendOnline(response.ok);
@@ -127,6 +117,7 @@ function App() {
                 setBackendOnline(false);
 
             }
+
         }
 
         checkBackend();
@@ -142,34 +133,96 @@ function App() {
 
 
     // ===================================
-// 6. AUTOMATIC CONVERSATION SCROLLING
-// ===================================
+    // 6. AUTOMATIC CONVERSATION SCROLLING
+    // ===================================
 
-useEffect(() => {
+    useEffect(() => {
 
-    // Locate the conversation container.
+        const container =
+            messagesEndRef.current?.parentElement;
 
-    const container =
-        messagesEndRef.current?.parentElement;
+        if (container) {
 
-    // Scroll only inside the conversation.
+            container.scrollTo({
+                top: container.scrollHeight,
+                behavior: "smooth"
+            });
 
-    if (container) {
+        }
 
-        container.scrollTo({
+    }, [messages, loading]);
 
-            top: container.scrollHeight,
 
-            behavior: "smooth"
+    // ===================================
+    // 7. CALL DURATION MONITORING
+    // ===================================
 
-        });
+    useEffect(() => {
+
+        if (!callActive) return;
+
+        const interval = setInterval(() => {
+
+            if (callStartRef.current !== null) {
+
+                const elapsed = Math.floor(
+                    (
+                        performance.now() -
+                        callStartRef.current
+                    ) / 1000
+                );
+
+                setCallDuration(elapsed);
+
+            }
+
+        }, 1000);
+
+        return () => clearInterval(interval);
+
+    }, [callActive]);
+
+
+    // ===================================
+    // 8. CLEAN UP ON COMPONENT REMOVAL
+    // ===================================
+
+    useEffect(() => {
+
+        return () => {
+
+            controllerRef.current?.abort();
+
+            streamRef.current?.getTracks().forEach(
+                track => track.stop()
+            );
+
+        };
+
+    }, []);
+
+
+    // ===================================
+    // 9. FORMAT CALL DURATION
+    // ===================================
+
+    function formatDuration(seconds) {
+
+        const minutes = Math.floor(seconds / 60);
+
+        const remainingSeconds = seconds % 60;
+
+        return (
+            String(minutes).padStart(2, "0") +
+            ":" +
+            String(remainingSeconds).padStart(2, "0")
+        );
 
     }
 
-}, [messages, loading]);
 
     // ===================================
-    // 8. HANDLE API RESPONSES
+    // 10. CHECK API RESPONSE
     // ===================================
 
     async function checkResponse(response) {
@@ -184,19 +237,18 @@ useEffect(() => {
 
         }
 
-        return response;
     }
 
 
     // ===================================
-    // 9. GENERATE AND PLAY AI SPEECH
+    // 11. GENERATE AND PLAY AI SPEECH
     // ===================================
 
-    async function speakResponse(text) {
+    async function speakResponse(text, signal) {
+
+        signal?.throwIfAborted();
 
         setVoiceStatus("Generating speech...");
-
-        // Send the AI response to Piper TTS.
 
         const response = await fetch(
             `${API_URL}/synthesize`,
@@ -207,15 +259,20 @@ useEffect(() => {
                     "Content-Type": "application/json"
                 },
 
-                body: JSON.stringify({
-                    text: text
-                })
+                body: JSON.stringify({ text }),
+
+                signal: signal
             }
         );
 
         await checkResponse(response);
 
-        // Read the TTS latency header.
+        signal?.throwIfAborted();
+
+
+        // -----------------------------------
+        // READ TTS LATENCY
+        // -----------------------------------
 
         const measuredLatency = Number(
             response.headers.get("X-TTS-Latency")
@@ -227,39 +284,47 @@ useEffect(() => {
                 : 0
         );
 
-        // Convert the HTTP response into audio data.
+
+        // -----------------------------------
+        // CONVERT RESPONSE INTO AUDIO
+        // -----------------------------------
 
         const audioBlob = await response.blob();
 
-        if (!activeRef.current) return;
-
-        // Release the previous audio URL.
-
-        if (audioUrlRef.current) {
-
-            URL.revokeObjectURL(audioUrlRef.current);
-
-        }
-
-        // Create a browser-accessible audio URL.
+        signal?.throwIfAborted();
 
         const audioUrl = URL.createObjectURL(audioBlob);
 
-        audioUrlRef.current = audioUrl;
-
-        // Create the browser audio player.
-
         const audio = new Audio(audioUrl);
-
-        audioRef.current = audio;
 
         setVoiceStatus("Speaking...");
 
-        // Wait until audio playback is completed.
+        let cancelPlayback;
 
         try {
 
+            // Wait until the AI finishes speaking.
+
             await new Promise((resolve, reject) => {
+
+                cancelPlayback = () => {
+
+                    audio.pause();
+
+                    reject(
+                        new DOMException(
+                            "Call ended",
+                            "AbortError"
+                        )
+                    );
+
+                };
+
+                signal?.addEventListener(
+                    "abort",
+                    cancelPlayback,
+                    { once: true }
+                );
 
                 audio.onended = resolve;
 
@@ -267,36 +332,52 @@ useEffect(() => {
                     new Error("Audio playback failed")
                 );
 
+                if (signal?.aborted) {
+
+                    cancelPlayback();
+
+                    return;
+
+                }
+
                 audio.play().catch(reject);
 
             });
 
         } finally {
 
-            URL.revokeObjectURL(audioUrl);
+            signal?.removeEventListener(
+                "abort",
+                cancelPlayback
+            );
 
-            audioUrlRef.current = null;
+            audio.pause();
+
+            URL.revokeObjectURL(audioUrl);
 
         }
 
-        setVoiceStatus("Ready");
     }
 
 
     // ===================================
-    // 10. SEND CUSTOMER MESSAGE TO FASTAPI
+    // 12. PROCESS CUSTOMER MESSAGE
     // ===================================
 
     async function processMessage(
         customerMessage,
-        source = "text"
+        source = "text",
+        signal
     ) {
 
-        // Reject empty messages.
+        signal?.throwIfAborted();
 
         if (!customerMessage.trim()) return;
 
-        // Add the customer message to the conversation.
+
+        // -----------------------------------
+        // ADD CUSTOMER MESSAGE TO TRANSCRIPT
+        // -----------------------------------
 
         setMessages(previous => [
             ...previous,
@@ -309,7 +390,10 @@ useEffect(() => {
 
         setVoiceStatus("Thinking...");
 
-        // Send customer message to the existing chatbot.
+
+        // -----------------------------------
+        // SEND MESSAGE TO FASTAPI
+        // -----------------------------------
 
         const response = await fetch(
             `${API_URL}/chat`,
@@ -322,8 +406,10 @@ useEffect(() => {
 
                 body: JSON.stringify({
                     message: customerMessage,
-                    session_id: sessionId
-                })
+                    session_id: sessionRef.current
+                }),
+
+                signal: signal
             }
         );
 
@@ -331,17 +417,25 @@ useEffect(() => {
 
         const result = await response.json();
 
-        // Update conversation memory.
+        signal?.throwIfAborted();
+
+
+        // -----------------------------------
+        // PRESERVE CONVERSATION MEMORY
+        // -----------------------------------
+
+        sessionRef.current = result.session_id;
 
         setSessionId(result.session_id);
-
-        // Update intent and latency.
 
         setIntent(result.intent);
 
         setLatency(result.latency);
 
-        // Add the AI response to the conversation.
+
+        // -----------------------------------
+        // DISPLAY AGENT RESPONSE
+        // -----------------------------------
 
         setMessages(previous => [
             ...previous,
@@ -351,100 +445,66 @@ useEffect(() => {
             }
         ]);
 
-        // Speak the AI response if enabled.
 
-        if (voiceEnabled) {
+        // -----------------------------------
+        // GENERATE AND PLAY AGENT SPEECH
+        // -----------------------------------
 
-            await speakResponse(result.response);
+        if (source === "voice" || voiceEnabled) {
 
-        }
-    }
-
-
-    // ===================================
-    // 11. HANDLE TEXT MESSAGE
-    // ===================================
-
-    async function sendMessage(event) {
-
-        event.preventDefault();
-
-        const customerMessage = message.trim();
-
-        if (
-            !customerMessage ||
-            busyRef.current ||
-            recording ||
-            !backendOnline
-        ) {
-
-            return;
-
-        }
-
-        busyRef.current = true;
-
-        setLoading(true);
-
-        setError("");
-
-        setMessage("");
-
-        try {
-
-            await processMessage(
-                customerMessage,
-                "text"
+            await speakResponse(
+                result.response,
+                signal
             );
 
-        } catch (error) {
-
-            console.error("[CHAT ERROR]", error);
-
-            setError(error.message);
-
-        } finally {
-
-            busyRef.current = false;
-
-            setLoading(false);
-
-            setVoiceStatus("Ready");
-
         }
+
+
+        // -----------------------------------
+        // RETURN BACKEND RESULT
+        // -----------------------------------
+
+        // IMPORTANT:
+        // Return the API response only after
+        // the agent finishes speaking.
+
+        // The voice loop will check the
+        // end_call flag in this result.
+
+        return result;
+
     }
 
 
     // ===================================
-    // 12. CONVERT RECORDED AUDIO INTO TEXT
+    // 13. TRANSCRIBE CUSTOMER AUDIO
     // ===================================
 
     async function transcribeRecording(
         audioBlob,
-        mimeType
+        signal
     ) {
 
         setVoiceStatus("Transcribing...");
 
-        // Select the appropriate file extension.
-
         let extension = "webm";
 
-        if (mimeType.includes("mp4")) {
+        if (audioBlob.type.includes("mp4")) {
 
             extension = "mp4";
 
-        } else if (mimeType.includes("ogg")) {
+        } else if (audioBlob.type.includes("ogg")) {
 
             extension = "ogg";
 
-        } else if (mimeType.includes("wav")) {
+        } else if (audioBlob.type.includes("wav")) {
 
             extension = "wav";
 
         }
 
-        // Create multipart form data.
+
+        // Prepare multipart audio upload.
 
         const formData = new FormData();
 
@@ -454,14 +514,15 @@ useEffect(() => {
             `customer.${extension}`
         );
 
-        // Upload audio to Faster-Whisper.
+
+        // Send audio to FastAPI.
 
         const response = await fetch(
             `${API_URL}/transcribe`,
             {
                 method: "POST",
-
-                body: formData
+                body: formData,
+                signal: signal
             }
         );
 
@@ -469,295 +530,22 @@ useEffect(() => {
 
         const result = await response.json();
 
-        // Update transcription latency.
+        signal?.throwIfAborted();
 
         setSttLatency(result.latency);
 
-        console.log(
-            "[STT]",
-            result.text
-        );
-
         return result.text;
+
     }
 
 
     // ===================================
-    // 13. START MICROPHONE RECORDING
+    // 14. RESET CONVERSATION
     // ===================================
 
-    async function startRecording() {
+    function resetConversation() {
 
-        if (
-            busyRef.current ||
-            recording ||
-            !backendOnline
-        ) {
-
-            return;
-
-        }
-
-        busyRef.current = true;
-
-        setLoading(true);
-
-        setError("");
-
-        try {
-
-            setVoiceStatus("Requesting microphone...");
-
-            // Request browser microphone permission.
-
-            const stream =
-                await navigator.mediaDevices.getUserMedia({
-                    audio: true
-                });
-
-            if (!activeRef.current) {
-
-                stream.getTracks().forEach(
-                    track => track.stop()
-                );
-
-                return;
-            }
-
-            streamRef.current = stream;
-
-            // Select a supported audio format.
-
-            const supportedTypes = [
-                "audio/webm;codecs=opus",
-                "audio/webm",
-                "audio/mp4",
-                "audio/ogg"
-            ];
-
-            const mimeType = supportedTypes.find(
-                type => MediaRecorder.isTypeSupported(type)
-            );
-
-            // Create the browser audio recorder.
-
-            const recorder = mimeType
-
-                ? new MediaRecorder(
-                    stream,
-                    { mimeType: mimeType }
-                )
-
-                : new MediaRecorder(stream);
-
-            mediaRecorderRef.current = recorder;
-
-            // Clear previously recorded audio.
-
-            audioChunksRef.current = [];
-
-
-            // -----------------------------------
-            // COLLECT AUDIO CHUNKS
-            // -----------------------------------
-
-            recorder.ondataavailable = event => {
-
-                if (event.data.size > 0) {
-
-                    audioChunksRef.current.push(
-                        event.data
-                    );
-
-                }
-            };
-
-
-            // -----------------------------------
-            // PROCESS AUDIO AFTER RECORDING
-            // -----------------------------------
-
-            recorder.onstop = async () => {
-
-                // Release the microphone.
-
-                stream.getTracks().forEach(
-                    track => track.stop()
-                );
-
-                streamRef.current = null;
-
-                if (!activeRef.current) return;
-
-                setRecording(false);
-
-                setLoading(true);
-
-                try {
-
-                    // Combine the recorded audio chunks.
-
-                    const audioType =
-                        recorder.mimeType ||
-                        mimeType ||
-                        "audio/webm";
-
-                    const audioBlob = new Blob(
-
-                        audioChunksRef.current,
-
-                        {
-                            type: audioType
-                        }
-                    );
-
-                    if (audioBlob.size === 0) {
-
-                        throw new Error(
-                            "No audio was recorded."
-                        );
-
-                    }
-
-                    // Convert customer audio into text.
-
-                    const transcription =
-                        await transcribeRecording(
-                            audioBlob,
-                            audioType
-                        );
-
-                    if (!transcription.trim()) {
-
-                        setVoiceStatus("No speech detected");
-
-                        return;
-
-                    }
-
-                    // Send recognized text to the AI agent.
-
-                    await processMessage(
-                        transcription,
-                        "voice"
-                    );
-
-                } catch (error) {
-
-                    console.error(
-                        "[VOICE ERROR]",
-                        error
-                    );
-
-                    setError(error.message);
-
-                } finally {
-
-                    busyRef.current = false;
-
-                    setLoading(false);
-
-                    setVoiceStatus("Ready");
-
-                }
-            };
-
-
-            // -----------------------------------
-            // HANDLE RECORDING ERRORS
-            // -----------------------------------
-
-            recorder.onerror = () => {
-
-                stream.getTracks().forEach(
-                    track => track.stop()
-                );
-
-                recorder.onstop = null;
-
-                streamRef.current = null;
-
-                busyRef.current = false;
-
-                setRecording(false);
-
-                setLoading(false);
-
-                setVoiceStatus("Ready");
-
-                setError("Microphone recording failed.");
-
-            };
-
-
-            // -----------------------------------
-            // BEGIN RECORDING
-            // -----------------------------------
-
-            recorder.start();
-
-            setRecording(true);
-
-            setLoading(false);
-
-            setVoiceStatus("Recording...");
-
-            console.log("[MIC] Recording started");
-
-        } catch (error) {
-
-            streamRef.current?.getTracks().forEach(
-                track => track.stop()
-            );
-
-            streamRef.current = null;
-
-            busyRef.current = false;
-
-            setRecording(false);
-
-            setLoading(false);
-
-            setVoiceStatus("Ready");
-
-            setError(error.message);
-
-        }
-    }
-
-
-    // ===================================
-    // 14. STOP MICROPHONE RECORDING
-    // ===================================
-
-    function stopRecording() {
-
-        const recorder = mediaRecorderRef.current;
-
-        if (
-            recorder &&
-            recorder.state === "recording"
-        ) {
-
-            setLoading(true);
-
-            setVoiceStatus("Processing audio...");
-
-            recorder.stop();
-
-            console.log("[MIC] Recording stopped");
-
-        }
-    }
-
-
-    // ===================================
-    // 15. START NEW CONVERSATION
-    // ===================================
-
-    function newConversation() {
-
-        if (busyRef.current || recording) return;
+        sessionRef.current = null;
 
         setSessionId(null);
 
@@ -769,23 +557,424 @@ useEffect(() => {
 
         setTtsLatency(0);
 
+        setCallDuration(0);
+
+        setAudioEnergy(0);
+
         setMessage("");
 
         setError("");
 
-        setVoiceStatus("Ready");
-
         setMessages([
             {
                 role: "agent",
-                text: "Hello! How can I help you today?"
+                text: GREETING
             }
         ]);
+
     }
 
 
     // ===================================
-    // 16. BUILD USER INTERFACE
+    // 15. START AUTOMATIC VOICE CALL
+    // ===================================
+
+    async function startCall() {
+
+        if (
+            busyRef.current ||
+            !backendOnline
+        ) return;
+
+        busyRef.current = true;
+
+        resetConversation();
+
+        setLoading(true);
+
+        setCallActive(true);
+
+        callStartRef.current = performance.now();
+
+
+        // -----------------------------------
+        // CREATE CALL CONTROLLER
+        // -----------------------------------
+
+        const controller = new AbortController();
+
+        controllerRef.current = controller;
+
+        const signal = controller.signal;
+
+        let stream = null;
+
+        try {
+
+            // -----------------------------------
+            // 15.1. REQUEST MICROPHONE ACCESS
+            // -----------------------------------
+
+            setVoiceStatus("Requesting microphone...");
+
+            stream =
+                await navigator.mediaDevices.getUserMedia({
+
+                    audio: {
+
+                        echoCancellation: true,
+
+                        noiseSuppression: true,
+
+                        autoGainControl: true
+
+                    }
+
+                });
+
+            streamRef.current = stream;
+
+            signal.throwIfAborted();
+
+
+            // -----------------------------------
+            // 15.2. SPEAK INITIAL GREETING
+            // -----------------------------------
+
+            // Disable microphone while AI speaks.
+
+            stream.getAudioTracks().forEach(
+                track => track.enabled = false
+            );
+
+            await speakResponse(
+                GREETING,
+                signal
+            );
+
+
+            // ===================================
+            // 15.3. AUTOMATIC CONVERSATION LOOP
+            // ===================================
+
+            while (!signal.aborted) {
+
+                // Enable microphone.
+
+                stream.getAudioTracks().forEach(
+                    track => track.enabled = true
+                );
+
+                setLoading(false);
+
+
+                // -----------------------------------
+                // RECORD CUSTOMER SPEECH
+                // -----------------------------------
+
+                const audioBlob =
+                    await recordUntilSilence(
+                        stream,
+                        {
+                            signal: signal,
+
+                            onStatus: setVoiceStatus,
+
+                            onEnergy: setAudioEnergy
+                        }
+                    );
+
+                signal.throwIfAborted();
+
+
+                // Continue listening if no speech.
+
+                if (!audioBlob) continue;
+
+
+                // -----------------------------------
+                // DISABLE MICROPHONE
+                // -----------------------------------
+
+                stream.getAudioTracks().forEach(
+                    track => track.enabled = false
+                );
+
+                setAudioEnergy(0);
+
+                setLoading(true);
+
+
+                // -----------------------------------
+                // CONVERT SPEECH INTO TEXT
+                // -----------------------------------
+
+                const transcription =
+                    await transcribeRecording(
+                        audioBlob,
+                        signal
+                    );
+
+                if (!transcription.trim()) continue;
+
+                console.log(
+                    "[CUSTOMER SPEECH]",
+                    transcription
+                );
+
+
+                // -----------------------------------
+                // PROCESS AND SPEAK AI RESPONSE
+                // -----------------------------------
+
+                const result = await processMessage(
+                    transcription,
+                    "voice",
+                    signal
+                );
+
+
+                // ===================================
+                // 15.4. AUTOMATIC CALL TERMINATION
+                // ===================================
+
+                // The backend determines whether
+                // the customer wants to end the call.
+
+                // processMessage waits until the
+                // goodbye audio finishes playing.
+
+                if (result?.end_call === true) {
+
+                    console.log(
+                        "[CALL] Automatic termination requested."
+                    );
+
+                    setVoiceStatus("Ending call...");
+
+                    // Stop the conversation loop.
+
+                    break;
+
+                }
+
+
+                // Briefly wait before listening again.
+
+                await new Promise(
+                    resolve => setTimeout(resolve, 250)
+                );
+
+            }
+
+        } catch (error) {
+
+            if (error.name !== "AbortError") {
+
+                console.error("[CALL ERROR]", error);
+
+                setError(error.message);
+
+            }
+
+        } finally {
+
+            // ===================================
+            // 15.5. RELEASE ALL CALL RESOURCES
+            // ===================================
+
+            // Cancel any remaining call operations.
+
+            controller.abort();
+
+            // Stop microphone recording.
+
+            stream?.getTracks().forEach(
+                track => track.stop()
+            );
+
+            streamRef.current = null;
+
+            controllerRef.current = null;
+
+            busyRef.current = false;
+
+
+            // -----------------------------------
+            // SAVE FINAL CALL DURATION
+            // -----------------------------------
+
+            if (callStartRef.current !== null) {
+
+                setCallDuration(
+                    Math.floor(
+                        (
+                            performance.now() -
+                            callStartRef.current
+                        ) / 1000
+                    )
+                );
+
+            }
+
+
+            // -----------------------------------
+            // RESET CALL STATUS
+            // -----------------------------------
+
+            setCallActive(false);
+
+            setLoading(false);
+
+            setAudioEnergy(0);
+
+            setVoiceStatus("Call ended");
+
+            callStartRef.current = null;
+
+
+            // -----------------------------------
+            // CLEAR ACTIVE CONVERSATION SESSION
+            // -----------------------------------
+
+            // Prevent future messages from reusing
+            // an already terminated call session.
+
+            // Keep the displayed session ID and
+            // transcript for reviewing the call.
+
+            sessionRef.current = null;
+
+            console.log("[CALL] Conversation ended");
+
+        }
+
+    }
+
+
+    // ===================================
+    // 16. MANUALLY END VOICE CALL
+    // ===================================
+
+    function endCall() {
+
+        setVoiceStatus("Ending call...");
+
+
+        // Cancel recording, requests and playback.
+
+        controllerRef.current?.abort();
+
+
+        // Release microphone immediately.
+
+        streamRef.current?.getTracks().forEach(
+            track => track.stop()
+        );
+
+        setAudioEnergy(0);
+
+    }
+
+
+    // ===================================
+    // 17. HANDLE TEXT CONVERSATION
+    // ===================================
+
+    async function sendMessage(event) {
+
+        event.preventDefault();
+
+        const customerMessage = message.trim();
+
+        if (
+            !customerMessage ||
+            busyRef.current ||
+            callActive ||
+            !backendOnline
+        ) return;
+
+        busyRef.current = true;
+
+        setLoading(true);
+
+        setMessage("");
+
+        setError("");
+
+        const controller = new AbortController();
+
+        controllerRef.current = controller;
+
+        let conversationEnded = false;
+
+        try {
+
+            const result = await processMessage(
+                customerMessage,
+                "text",
+                controller.signal
+            );
+
+
+            // Handle termination in text chat.
+
+            if (result?.end_call === true) {
+
+                conversationEnded = true;
+
+                sessionRef.current = null;
+
+                console.log(
+                    "[CHAT] Conversation ended."
+                );
+
+            }
+
+        } catch (error) {
+
+            if (error.name !== "AbortError") {
+
+                setError(error.message);
+
+            }
+
+        } finally {
+
+            controllerRef.current = null;
+
+            busyRef.current = false;
+
+            setLoading(false);
+
+            setVoiceStatus(
+                conversationEnded
+                    ? "Conversation ended"
+                    : "Ready"
+            );
+
+        }
+
+    }
+
+
+    // ===================================
+    // 18. START NEW TEXT CONVERSATION
+    // ===================================
+
+    function newConversation() {
+
+        if (busyRef.current) return;
+
+        resetConversation();
+
+        setVoiceStatus("Ready");
+
+    }
+
+
+    // ===================================
+    // 19. BUILD USER INTERFACE
     // ===================================
 
     return (
@@ -801,19 +990,15 @@ useEffect(() => {
 
                     <h1>AI Business Calling Agent</h1>
 
-                    <p>
-                        Intelligent Customer Support System
-                    </p>
+                    <p>Intelligent Customer Support System</p>
 
                 </div>
 
-                <span
-                    className={
-                        backendOnline
-                            ? "status online"
-                            : "status offline"
-                    }
-                >
+                <span className={
+                    backendOnline
+                        ? "status online"
+                        : "status offline"
+                }>
 
                     {backendOnline
                         ? "Backend Online"
@@ -855,29 +1040,82 @@ useEffect(() => {
             </section>
 
 
-            {/* VOICE CONTROL PANEL */}
+            {/* AUTOMATIC VOICE CALL PANEL */}
 
             <section className="voice-panel">
 
-                <div
-                    className={
-                        recording
-                            ? "microphone-icon recording"
-                            : "microphone-icon"
-                    }
-                >
+                <div className={
+                    callActive
+                        ? "microphone-icon call-active"
+                        : "microphone-icon"
+                }>
 
-                    🎙
+                    <svg
+                        width="38"
+                        height="38"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.8"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        aria-hidden="true"
+                    >
+
+                        <rect
+                            x="9"
+                            y="2"
+                            width="6"
+                            height="13"
+                            rx="3"
+                        />
+
+                        <path d="M5 10v2a7 7 0 0 0 14 0v-2" />
+
+                        <path d="M12 19v3M8 22h8" />
+
+                    </svg>
 
                 </div>
 
-                <h2>Voice Conversation</h2>
+                <h2>AI Customer Assistant</h2>
 
-                <p className="voice-status">
+
+                {/* CALL DURATION */}
+
+                <div className="call-duration">
+
+                    {formatDuration(callDuration)}
+
+                </div>
+
+
+                {/* VOICE STATUS */}
+
+                <p className="voice-status" role="status">
 
                     {voiceStatus}
 
                 </p>
+
+
+                {/* LIVE MICROPHONE ENERGY */}
+
+                <div className="energy-meter">
+
+                    <div
+                        className="energy-fill"
+                        style={{
+                            width: `${
+                                Math.min(audioEnergy * 1000, 100)
+                            }%`
+                        }}
+                    />
+
+                </div>
+
+
+                {/* DETECTED CUSTOMER INTENT */}
 
                 <p className="detected-intent">
 
@@ -888,7 +1126,7 @@ useEffect(() => {
                 </p>
 
 
-                {/* RECORDING CONTROLS */}
+                {/* START AND END CALL BUTTONS */}
 
                 <div className="voice-controls">
 
@@ -896,17 +1134,17 @@ useEffect(() => {
 
                         className="start-recording"
 
-                        onClick={startRecording}
+                        onClick={startCall}
 
                         disabled={
-                            recording ||
+                            callActive ||
                             loading ||
                             !backendOnline
                         }
 
                     >
 
-                        Start Recording
+                        Start Call
 
                     </button>
 
@@ -914,20 +1152,20 @@ useEffect(() => {
 
                         className="stop-recording"
 
-                        onClick={stopRecording}
+                        onClick={endCall}
 
-                        disabled={!recording || loading}
+                        disabled={!callActive}
 
                     >
 
-                        Stop Recording
+                        End Call
 
                     </button>
 
                 </div>
 
 
-                {/* VOICE RESPONSE OPTION */}
+                {/* SPOKEN TEXT RESPONSE OPTION */}
 
                 <label className="voice-option">
 
@@ -937,7 +1175,7 @@ useEffect(() => {
 
                         checked={voiceEnabled}
 
-                        disabled={loading || recording}
+                        disabled={callActive || loading}
 
                         onChange={event =>
                             setVoiceEnabled(
@@ -947,26 +1185,26 @@ useEffect(() => {
 
                     />
 
-                    Enable spoken responses
+                    Enable spoken responses for text chat
 
                 </label>
 
             </section>
 
 
-            {/* CONVERSATION INTERFACE */}
+            {/* CONVERSATION TRANSCRIPT */}
 
             <section className="chat-container">
 
                 <div className="chat-header">
 
-                    <h2>Conversation</h2>
+                    <h2>Live Conversation</h2>
 
                     <button
 
                         onClick={newConversation}
 
-                        disabled={loading || recording}
+                        disabled={callActive || loading}
 
                     >
 
@@ -977,7 +1215,7 @@ useEffect(() => {
                 </div>
 
 
-                {/* DISPLAY CONVERSATION */}
+                {/* DISPLAY CONVERSATION MESSAGES */}
 
                 <div className="messages">
 
@@ -1030,7 +1268,7 @@ useEffect(() => {
 
                 {error && (
 
-                    <p className="error">
+                    <p className="error" role="alert">
 
                         {error}
 
@@ -1039,7 +1277,7 @@ useEffect(() => {
                 )}
 
 
-                {/* TEXT MESSAGE INPUT */}
+                {/* TEXT CONVERSATION INPUT */}
 
                 <form
 
@@ -1061,7 +1299,7 @@ useEffect(() => {
                             setMessage(event.target.value)
                         }
 
-                        disabled={loading || recording}
+                        disabled={callActive || loading}
 
                     />
 
@@ -1070,16 +1308,14 @@ useEffect(() => {
                         type="submit"
 
                         disabled={
+                            callActive ||
                             loading ||
-                            recording ||
                             !backendOnline
                         }
 
                     >
 
-                        {loading
-                            ? "Processing..."
-                            : "Send"}
+                        Send
 
                     </button>
 
@@ -1088,7 +1324,7 @@ useEffect(() => {
             </section>
 
 
-            {/* SESSION INFORMATION */}
+            {/* FOOTER */}
 
             <footer>
 
@@ -1106,11 +1342,12 @@ useEffect(() => {
         </div>
 
     );
+
 }
 
 
 // ===================================
-// 17. EXPORT APPLICATION
+// 20. EXPORT APPLICATION
 // ===================================
 
 export default App;

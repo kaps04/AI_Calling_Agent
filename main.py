@@ -28,7 +28,9 @@ from stt import transcribe_audio
 # Import Text-to-Speech module.
 
 from tts import generate_speech
+# Import customer management router.
 
+from customer_router import router as customer_router
 
 # ===================================
 # 2. CREATE FASTAPI APPLICATION
@@ -43,7 +45,11 @@ app = FastAPI(
     version="1.0"
 )
 
+# ===================================
+# REGISTER CUSTOMER MANAGEMENT ROUTER
+# ===================================
 
+app.include_router(customer_router)
 # ===================================
 # 3. CONFIGURE CORS
 # ===================================
@@ -61,7 +67,7 @@ app.add_middleware(
 
     allow_credentials=False,
 
-    allow_methods=["GET", "POST"],
+    allow_methods=["GET", "POST", "PATCH", "DELETE"],
 
     allow_headers=["*"],
 
@@ -100,6 +106,10 @@ class ChatResponse(BaseModel):
 
     latency: float
 
+    # Inform the frontend whether
+    # the call should terminate.
+
+    end_call: bool = False
 
 # Define the information expected
 # by the Text-to-Speech endpoint.
@@ -220,7 +230,7 @@ def chat(request: ChatRequest):
         # 7.4. RETURN CHAT RESPONSE
         # -----------------------------------
 
-        return ChatResponse(
+            return ChatResponse(
 
             session_id=session_id,
 
@@ -233,8 +243,13 @@ def chat(request: ChatRequest):
                 False
             ),
 
-            latency=round(latency, 3)
-        )
+            latency=round(latency, 3),
+
+            end_call=result.get(
+                "end_call",
+                False
+            )
+        )   
 
 
     # -----------------------------------
