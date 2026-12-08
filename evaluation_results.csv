@@ -1,0 +1,19 @@
+category,input,expected,actual,passed,latency_seconds
+intent,Where is my order?,order_status,order_status,True,0.0032
+intent,Track my order,order_status,order_status,True,0.0001
+intent,What is your refund policy?,refund,refund,True,0.0001
+intent,What are your business hours?,business_hours,business_hours,True,0.0002
+intent,Hello,chitchat,chitchat,True,0.0
+intent,I want to register as a new customer,customer_registration,customer_registration,True,0.0
+intent,I want to check my account,customer_lookup,customer_lookup,True,0.0
+intent,I want to update my phone number,customer_update,customer_update,True,0.0
+intent,I want to create a support ticket,support_ticket,support_ticket,True,0.0
+intent,I want to book an appointment,business_request,business_request,True,0.0
+intent,I want to speak with a human representative,human_support,human_support,True,0.0
+normalization,one zero one,ORD-101,ORD-101,True,0.0003
+normalization,one zero two,ORD-102,ORD-102,True,0.0
+normalization,one hundred and three,ORD-103,ORD-103,True,0.0
+normalization,one oh four,ORD-104,ORD-104,True,0.0
+normalization,105,ORD-105,ORD-105,True,0.0
+normalization,ORD-101,ORD-101,ORD-101,True,0.0
+normalization,My order number is one zero one,ORD-101,ORD-101,True,0.0

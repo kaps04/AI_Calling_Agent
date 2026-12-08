@@ -19,6 +19,23 @@ const GREETING =
     "Hello! I am your AI customer support assistant. " +
     "How can I help you today?";
 
+const DEFAULT_ANALYTICS = {
+
+    total_sessions: 0,
+    active_sessions: 0,
+    ended_sessions: 0,
+    total_turns: 0,
+
+    average_latency: 0,
+    minimum_latency: 0,
+    maximum_latency: 0,
+
+    average_session_duration: 0,
+
+    intent_distribution: []
+
+};
+
 
 // ===================================
 // 3. DEFINE MAIN APPLICATION
@@ -26,11 +43,11 @@ const GREETING =
 
 function App() {
 
-    // Customer text input.
+    // -----------------------------------
+    // CONVERSATION STATE
+    // -----------------------------------
 
     const [message, setMessage] = useState("");
-
-    // Conversation history.
 
     const [messages, setMessages] = useState([
         {
@@ -39,13 +56,14 @@ function App() {
         }
     ]);
 
-    // Conversation information.
-
     const [sessionId, setSessionId] = useState(null);
 
     const [intent, setIntent] = useState("-");
 
-    // Latency monitoring.
+
+    // -----------------------------------
+    // LATENCY MONITORING
+    // -----------------------------------
 
     const [latency, setLatency] = useState(0);
 
@@ -53,7 +71,10 @@ function App() {
 
     const [ttsLatency, setTtsLatency] = useState(0);
 
-    // Application status.
+
+    // -----------------------------------
+    // APPLICATION STATUS
+    // -----------------------------------
 
     const [backendOnline, setBackendOnline] = useState(false);
 
@@ -61,7 +82,10 @@ function App() {
 
     const [error, setError] = useState("");
 
-    // Voice conversation status.
+
+    // -----------------------------------
+    // VOICE CALL STATUS
+    // -----------------------------------
 
     const [callActive, setCallActive] = useState(false);
 
@@ -69,11 +93,53 @@ function App() {
 
     const [voiceEnabled, setVoiceEnabled] = useState(true);
 
-    // Call duration and microphone energy.
-
     const [callDuration, setCallDuration] = useState(0);
 
     const [audioEnergy, setAudioEnergy] = useState(0);
+
+
+    // -----------------------------------
+    // BUSINESS ANALYTICS
+    // -----------------------------------
+
+    const [analytics, setAnalytics] = useState(
+        DEFAULT_ANALYTICS
+    );
+
+    const [callHistory, setCallHistory] = useState([]);
+
+    const [analyticsLoading, setAnalyticsLoading] =
+        useState(false);
+
+    const [analyticsError, setAnalyticsError] =
+        useState("");
+
+    const [lastUpdated, setLastUpdated] =
+        useState(null);
+
+
+    // -----------------------------------
+    // HISTORICAL SESSION DETAILS
+    // -----------------------------------
+
+    const [selectedCall, setSelectedCall] =
+        useState(null);
+
+    const [historicalTurns, setHistoricalTurns] =
+        useState([]);
+
+    const [historyLoading, setHistoryLoading] =
+        useState(false);
+
+    const [historyError, setHistoryError] =
+        useState("");
+
+
+    // -----------------------------------
+    // DASHBOARD NAVIGATION
+    // -----------------------------------
+
+    const [activeTab, setActiveTab] = useState("live");
 
 
     // ===================================
@@ -91,6 +157,10 @@ function App() {
     const busyRef = useRef(false);
 
     const callStartRef = useRef(null);
+
+    const analyticsBusyRef = useRef(false);
+
+    const historyRequestRef = useRef(0);
 
 
     // ===================================
@@ -117,7 +187,6 @@ function App() {
                 setBackendOnline(false);
 
             }
-
         }
 
         checkBackend();
@@ -144,13 +213,16 @@ function App() {
         if (container) {
 
             container.scrollTo({
+
                 top: container.scrollHeight,
+
                 behavior: "smooth"
+
             });
 
         }
 
-    }, [messages, loading]);
+    }, [messages, loading, activeTab]);
 
 
     // ===================================
@@ -166,10 +238,12 @@ function App() {
             if (callStartRef.current !== null) {
 
                 const elapsed = Math.floor(
+
                     (
                         performance.now() -
                         callStartRef.current
                     ) / 1000
+
                 );
 
                 setCallDuration(elapsed);
@@ -184,7 +258,36 @@ function App() {
 
 
     // ===================================
-    // 8. CLEAN UP ON COMPONENT REMOVAL
+    // 8. FETCH ANALYTICS PERIODICALLY
+    // ===================================
+
+    useEffect(() => {
+
+        if (!backendOnline) return;
+
+        const controller = new AbortController();
+
+        refreshDashboard(controller.signal);
+
+        const interval = setInterval(() => {
+
+            refreshDashboard(controller.signal);
+
+        }, 5000);
+
+        return () => {
+
+            clearInterval(interval);
+
+            controller.abort();
+
+        };
+
+    }, [backendOnline]);
+
+
+    // ===================================
+    // 9. CLEAN UP ON COMPONENT REMOVAL
     // ===================================
 
     useEffect(() => {
@@ -203,26 +306,82 @@ function App() {
 
 
     // ===================================
-    // 9. FORMAT CALL DURATION
+    // 10. FORMAT DISPLAY VALUES
     // ===================================
 
     function formatDuration(seconds) {
 
-        const minutes = Math.floor(seconds / 60);
+        if (seconds === null || seconds === undefined) {
 
-        const remainingSeconds = seconds % 60;
+            return "-";
+
+        }
+
+        const totalSeconds = Math.max(
+            0,
+            Math.floor(Number(seconds) || 0)
+        );
+
+        const minutes = Math.floor(
+            totalSeconds / 60
+        );
+
+        const remainingSeconds = totalSeconds % 60;
 
         return (
+
             String(minutes).padStart(2, "0") +
+
             ":" +
+
             String(remainingSeconds).padStart(2, "0")
+
         );
+    }
+
+
+    function formatLatency(value) {
+
+        return (Number(value) || 0).toFixed(3);
 
     }
 
 
+    function formatIntent(value) {
+
+        if (!value) return "-";
+
+        return value.replaceAll("_", " ");
+
+    }
+
+
+    function formatDate(value) {
+
+        if (!value) return "-";
+
+        // SQLite CURRENT_TIMESTAMP uses UTC.
+
+        const normalized = value.includes("T")
+
+            ? value
+
+            : value.replace(" ", "T") + "Z";
+
+        const date = new Date(normalized);
+
+        if (Number.isNaN(date.getTime())) {
+
+            return value;
+
+        }
+
+        return date.toLocaleString();
+    }
+
+
     // ===================================
-    // 10. CHECK API RESPONSE
+    // 11. CHECK API RESPONSE
     // ===================================
 
     async function checkResponse(response) {
@@ -232,16 +391,254 @@ function App() {
             const details = await response.text();
 
             throw new Error(
+
                 `HTTP ${response.status}: ${details}`
+
             );
 
         }
+    }
+
+
+    // ===================================
+    // 12. FETCH BUSINESS ANALYTICS
+    // ===================================
+
+    async function refreshDashboard(signal) {
+
+        // Avoid overlapping polling requests.
+
+        if (analyticsBusyRef.current) return;
+
+        analyticsBusyRef.current = true;
+
+        setAnalyticsLoading(true);
+
+        try {
+
+            const [analyticsResponse, historyResponse] =
+
+                await Promise.all([
+
+                    fetch(
+                        `${API_URL}/analytics`,
+                        { signal }
+                    ),
+
+                    fetch(
+                        `${API_URL}/calls`,
+                        { signal }
+                    )
+
+                ]);
+
+            await checkResponse(analyticsResponse);
+
+            await checkResponse(historyResponse);
+
+            const analyticsData =
+                await analyticsResponse.json();
+
+            const historyData =
+                await historyResponse.json();
+
+            signal?.throwIfAborted();
+
+            setAnalytics({
+
+                ...DEFAULT_ANALYTICS,
+
+                ...analyticsData
+
+            });
+
+            setCallHistory(
+
+                Array.isArray(historyData)
+
+                    ? historyData
+
+                    : []
+
+            );
+
+            setLastUpdated(new Date());
+
+            setAnalyticsError("");
+
+        } catch (error) {
+
+            if (error.name !== "AbortError") {
+
+                setAnalyticsError(
+                    "Unable to retrieve dashboard data."
+                );
+
+            }
+
+        } finally {
+
+            analyticsBusyRef.current = false;
+
+            setAnalyticsLoading(false);
+
+        }
+    }
+
+
+    // ===================================
+    // 13. RETRIEVE HISTORICAL CALL
+    // ===================================
+
+    async function viewCallHistory(id) {
+
+        const requestId = ++historyRequestRef.current;
+
+        setHistoryLoading(true);
+
+        setHistoryError("");
+
+        setSelectedCall(null);
+
+        setHistoricalTurns([]);
+
+        try {
+
+            const encodedId = encodeURIComponent(id);
+
+            const [callResponse, transcriptResponse] =
+
+                await Promise.all([
+
+                    fetch(
+                        `${API_URL}/calls/${encodedId}`
+                    ),
+
+                    fetch(
+                        `${API_URL}/calls/${encodedId}/transcript`
+                    )
+
+                ]);
+
+            await checkResponse(callResponse);
+
+            await checkResponse(transcriptResponse);
+
+            const callData =
+                await callResponse.json();
+
+            const transcriptData =
+                await transcriptResponse.json();
+
+            // Ignore outdated requests.
+
+            if (
+                requestId !== historyRequestRef.current
+            ) return;
+
+            setSelectedCall(callData);
+
+            setHistoricalTurns(
+
+                transcriptData.turns || []
+
+            );
+
+        } catch (error) {
+
+            if (
+                requestId === historyRequestRef.current
+            ) {
+
+                setHistoryError(error.message);
+
+            }
+
+        } finally {
+
+            if (
+                requestId === historyRequestRef.current
+            ) {
+
+                setHistoryLoading(false);
+
+            }
+
+        }
+    }
+
+
+    // ===================================
+    // 14. CLOSE HISTORICAL SESSION DETAILS
+    // ===================================
+
+    function closeHistoryDetails() {
+
+        historyRequestRef.current += 1;
+
+        setSelectedCall(null);
+
+        setHistoricalTurns([]);
+
+        setHistoryLoading(false);
+
+        setHistoryError("");
 
     }
 
 
     // ===================================
-    // 11. GENERATE AND PLAY AI SPEECH
+    // 15. END BACKEND SESSION
+    // ===================================
+
+    async function closeBackendSession(id) {
+
+        if (!id) return true;
+
+        try {
+
+            const encodedId = encodeURIComponent(id);
+
+            const response = await fetch(
+
+                `${API_URL}/calls/${encodedId}/end`,
+
+                {
+
+                    method: "POST",
+
+                    signal: AbortSignal.timeout(10000)
+
+                }
+
+            );
+
+            await checkResponse(response);
+
+            console.log("[CALL] Backend session closed");
+
+            await refreshDashboard();
+
+            return true;
+
+        } catch {
+
+            setError(
+
+                "The local conversation ended, but " +
+
+                "backend session cleanup could not be confirmed."
+
+            );
+
+            return false;
+
+        }
+    }
+
+
+    // ===================================
+    // 16. GENERATE AND PLAY AI SPEECH
     // ===================================
 
     async function speakResponse(text, signal) {
@@ -251,43 +648,46 @@ function App() {
         setVoiceStatus("Generating speech...");
 
         const response = await fetch(
+
             `${API_URL}/synthesize`,
+
             {
+
                 method: "POST",
 
                 headers: {
+
                     "Content-Type": "application/json"
+
                 },
 
                 body: JSON.stringify({ text }),
 
-                signal: signal
+                signal
+
             }
+
         );
 
         await checkResponse(response);
 
         signal?.throwIfAborted();
 
-
-        // -----------------------------------
-        // READ TTS LATENCY
-        // -----------------------------------
-
         const measuredLatency = Number(
+
             response.headers.get("X-TTS-Latency")
+
         );
 
         setTtsLatency(
+
             Number.isFinite(measuredLatency)
+
                 ? measuredLatency
+
                 : 0
+
         );
-
-
-        // -----------------------------------
-        // CONVERT RESPONSE INTO AUDIO
-        // -----------------------------------
 
         const audioBlob = await response.blob();
 
@@ -303,8 +703,6 @@ function App() {
 
         try {
 
-            // Wait until the AI finishes speaking.
-
             await new Promise((resolve, reject) => {
 
                 cancelPlayback = () => {
@@ -312,24 +710,35 @@ function App() {
                     audio.pause();
 
                     reject(
+
                         new DOMException(
+
                             "Call ended",
+
                             "AbortError"
+
                         )
+
                     );
 
                 };
 
                 signal?.addEventListener(
+
                     "abort",
+
                     cancelPlayback,
+
                     { once: true }
+
                 );
 
                 audio.onended = resolve;
 
                 audio.onerror = () => reject(
+
                     new Error("Audio playback failed")
+
                 );
 
                 if (signal?.aborted) {
@@ -347,8 +756,11 @@ function App() {
         } finally {
 
             signal?.removeEventListener(
+
                 "abort",
+
                 cancelPlayback
+
             );
 
             audio.pause();
@@ -356,73 +768,91 @@ function App() {
             URL.revokeObjectURL(audioUrl);
 
         }
-
     }
 
 
     // ===================================
-    // 12. PROCESS CUSTOMER MESSAGE
+    // 17. PROCESS CUSTOMER MESSAGE
     // ===================================
 
     async function processMessage(
+
         customerMessage,
+
         source = "text",
+
         signal
+
     ) {
 
         signal?.throwIfAborted();
 
-        if (!customerMessage.trim()) return;
+        if (!customerMessage.trim()) return null;
 
+        // Create a client-side session ID before
+        // sending the first request.
 
-        // -----------------------------------
-        // ADD CUSTOMER MESSAGE TO TRANSCRIPT
-        // -----------------------------------
+        if (!sessionRef.current) {
+
+            sessionRef.current = crypto.randomUUID();
+
+            setSessionId(sessionRef.current);
+
+        }
+
+        const currentSessionId = sessionRef.current;
 
         setMessages(previous => [
+
             ...previous,
+
             {
+
                 role: "customer",
+
                 text: customerMessage,
-                source: source
+
+                source
+
             }
+
         ]);
 
         setVoiceStatus("Thinking...");
 
-
-        // -----------------------------------
-        // SEND MESSAGE TO FASTAPI
-        // -----------------------------------
+        // Do not abort a submitted business operation
+        // halfway through processing. Wait for its result
+        // before performing backend session cleanup.
 
         const response = await fetch(
+
             `${API_URL}/chat`,
+
             {
+
                 method: "POST",
 
                 headers: {
+
                     "Content-Type": "application/json"
+
                 },
 
                 body: JSON.stringify({
-                    message: customerMessage,
-                    session_id: sessionRef.current
-                }),
 
-                signal: signal
+                    message: customerMessage,
+
+                    session_id: currentSessionId
+
+                })
+
             }
+
         );
 
         await checkResponse(response);
 
         const result = await response.json();
-
-        signal?.throwIfAborted();
-
-
-        // -----------------------------------
-        // PRESERVE CONVERSATION MEMORY
-        // -----------------------------------
 
         sessionRef.current = result.session_id;
 
@@ -432,57 +862,54 @@ function App() {
 
         setLatency(result.latency);
 
-
-        // -----------------------------------
-        // DISPLAY AGENT RESPONSE
-        // -----------------------------------
-
         setMessages(previous => [
+
             ...previous,
+
             {
+
                 role: "agent",
+
                 text: result.response
+
             }
+
         ]);
 
+        // Refresh persisted session metrics.
 
-        // -----------------------------------
-        // GENERATE AND PLAY AGENT SPEECH
-        // -----------------------------------
+        refreshDashboard();
+
+        signal?.throwIfAborted();
+
+        // Voice calls always speak the response.
 
         if (source === "voice" || voiceEnabled) {
 
             await speakResponse(
+
                 result.response,
+
                 signal
+
             );
 
         }
 
-
-        // -----------------------------------
-        // RETURN BACKEND RESULT
-        // -----------------------------------
-
-        // IMPORTANT:
-        // Return the API response only after
-        // the agent finishes speaking.
-
-        // The voice loop will check the
-        // end_call flag in this result.
-
         return result;
-
     }
 
 
     // ===================================
-    // 13. TRANSCRIBE CUSTOMER AUDIO
+    // 18. TRANSCRIBE CUSTOMER AUDIO
     // ===================================
 
     async function transcribeRecording(
+
         audioBlob,
+
         signal
+
     ) {
 
         setVoiceStatus("Transcribing...");
@@ -503,27 +930,32 @@ function App() {
 
         }
 
-
-        // Prepare multipart audio upload.
-
         const formData = new FormData();
 
         formData.append(
+
             "file",
+
             audioBlob,
+
             `customer.${extension}`
+
         );
 
-
-        // Send audio to FastAPI.
-
         const response = await fetch(
+
             `${API_URL}/transcribe`,
+
             {
+
                 method: "POST",
+
                 body: formData,
-                signal: signal
+
+                signal
+
             }
+
         );
 
         await checkResponse(response);
@@ -535,12 +967,11 @@ function App() {
         setSttLatency(result.latency);
 
         return result.text;
-
     }
 
 
     // ===================================
-    // 14. RESET CONVERSATION
+    // 19. RESET CONVERSATION
     // ===================================
 
     function resetConversation() {
@@ -566,40 +997,66 @@ function App() {
         setError("");
 
         setMessages([
+
             {
+
                 role: "agent",
+
                 text: GREETING
+
             }
+
         ]);
 
     }
 
 
     // ===================================
-    // 15. START AUTOMATIC VOICE CALL
+    // 20. START AUTOMATIC VOICE CALL
     // ===================================
 
     async function startCall() {
 
         if (
+
             busyRef.current ||
+
             !backendOnline
+
         ) return;
 
         busyRef.current = true;
 
+        setLoading(true);
+
+        // Close a previous text conversation before
+        // starting a separate voice session.
+
+        if (sessionRef.current) {
+
+            const closed = await closeBackendSession(
+                sessionRef.current
+            );
+
+            if (!closed) {
+
+                busyRef.current = false;
+
+                setLoading(false);
+
+                return;
+
+            }
+
+        }
+
         resetConversation();
 
-        setLoading(true);
+        setActiveTab("live");
 
         setCallActive(true);
 
         callStartRef.current = performance.now();
-
-
-        // -----------------------------------
-        // CREATE CALL CONTROLLER
-        // -----------------------------------
 
         const controller = new AbortController();
 
@@ -609,15 +1066,17 @@ function App() {
 
         let stream = null;
 
+
         try {
 
             // -----------------------------------
-            // 15.1. REQUEST MICROPHONE ACCESS
+            // REQUEST MICROPHONE ACCESS
             // -----------------------------------
 
             setVoiceStatus("Requesting microphone...");
 
             stream =
+
                 await navigator.mediaDevices.getUserMedia({
 
                     audio: {
@@ -638,66 +1097,67 @@ function App() {
 
 
             // -----------------------------------
-            // 15.2. SPEAK INITIAL GREETING
+            // PLAY INITIAL GREETING
             // -----------------------------------
 
-            // Disable microphone while AI speaks.
-
             stream.getAudioTracks().forEach(
+
                 track => track.enabled = false
+
             );
 
             await speakResponse(
+
                 GREETING,
+
                 signal
+
             );
 
 
-            // ===================================
-            // 15.3. AUTOMATIC CONVERSATION LOOP
-            // ===================================
+            // -----------------------------------
+            // AUTOMATIC CONVERSATION LOOP
+            // -----------------------------------
 
             while (!signal.aborted) {
 
-                // Enable microphone.
-
                 stream.getAudioTracks().forEach(
+
                     track => track.enabled = true
+
                 );
 
                 setLoading(false);
 
-
-                // -----------------------------------
-                // RECORD CUSTOMER SPEECH
-                // -----------------------------------
-
                 const audioBlob =
+
                     await recordUntilSilence(
+
                         stream,
+
                         {
-                            signal: signal,
+
+                            signal,
 
                             onStatus: setVoiceStatus,
 
                             onEnergy: setAudioEnergy
+
                         }
+
                     );
 
                 signal.throwIfAborted();
 
-
-                // Continue listening if no speech.
-
                 if (!audioBlob) continue;
 
 
-                // -----------------------------------
-                // DISABLE MICROPHONE
-                // -----------------------------------
+                // Disable microphone while processing.
 
                 stream.getAudioTracks().forEach(
+
                     track => track.enabled = false
+
                 );
 
                 setAudioEnergy(0);
@@ -706,63 +1166,56 @@ function App() {
 
 
                 // -----------------------------------
-                // CONVERT SPEECH INTO TEXT
+                // SPEECH-TO-TEXT
                 // -----------------------------------
 
                 const transcription =
+
                     await transcribeRecording(
+
                         audioBlob,
+
                         signal
+
                     );
 
                 if (!transcription.trim()) continue;
 
-                console.log(
-                    "[CUSTOMER SPEECH]",
-                    transcription
-                );
-
 
                 // -----------------------------------
-                // PROCESS AND SPEAK AI RESPONSE
+                // PROCESS CUSTOMER MESSAGE
                 // -----------------------------------
 
                 const result = await processMessage(
+
                     transcription,
+
                     "voice",
+
                     signal
+
                 );
 
 
-                // ===================================
-                // 15.4. AUTOMATIC CALL TERMINATION
-                // ===================================
+                // -----------------------------------
+                // AUTOMATIC CALL TERMINATION
+                // -----------------------------------
 
                 // The backend determines whether
-                // the customer wants to end the call.
-
-                // processMessage waits until the
-                // goodbye audio finishes playing.
+                // the conversation should end.
 
                 if (result?.end_call === true) {
 
-                    console.log(
-                        "[CALL] Automatic termination requested."
-                    );
-
                     setVoiceStatus("Ending call...");
-
-                    // Stop the conversation loop.
 
                     break;
 
                 }
 
-
-                // Briefly wait before listening again.
-
                 await new Promise(
+
                     resolve => setTimeout(resolve, 250)
+
                 );
 
             }
@@ -779,106 +1232,115 @@ function App() {
 
         } finally {
 
-            // ===================================
-            // 15.5. RELEASE ALL CALL RESOURCES
-            // ===================================
-
-            // Cancel any remaining call operations.
+            // -----------------------------------
+            // RELEASE LOCAL CALL RESOURCES
+            // -----------------------------------
 
             controller.abort();
 
-            // Stop microphone recording.
-
             stream?.getTracks().forEach(
+
                 track => track.stop()
+
             );
 
             streamRef.current = null;
 
             controllerRef.current = null;
 
-            busyRef.current = false;
-
-
-            // -----------------------------------
-            // SAVE FINAL CALL DURATION
-            // -----------------------------------
-
             if (callStartRef.current !== null) {
 
                 setCallDuration(
+
                     Math.floor(
+
                         (
+
                             performance.now() -
+
                             callStartRef.current
+
                         ) / 1000
+
                     )
+
                 );
 
             }
 
+            callStartRef.current = null;
+
+            setAudioEnergy(0);
+
+            setVoiceStatus("Closing session...");
+
 
             // -----------------------------------
-            // RESET CALL STATUS
+            // CLOSE BACKEND CALL SESSION
             // -----------------------------------
+
+            const closed = await closeBackendSession(
+
+                sessionRef.current
+
+            );
+
+            if (closed) {
+
+                sessionRef.current = null;
+
+            }
+
+            busyRef.current = false;
 
             setCallActive(false);
 
             setLoading(false);
 
-            setAudioEnergy(0);
+            setVoiceStatus(
 
-            setVoiceStatus("Call ended");
+                closed
 
-            callStartRef.current = null;
+                    ? "Call ended"
 
+                    : "Call ended; cleanup unconfirmed"
 
-            // -----------------------------------
-            // CLEAR ACTIVE CONVERSATION SESSION
-            // -----------------------------------
-
-            // Prevent future messages from reusing
-            // an already terminated call session.
-
-            // Keep the displayed session ID and
-            // transcript for reviewing the call.
-
-            sessionRef.current = null;
+            );
 
             console.log("[CALL] Conversation ended");
 
         }
-
     }
 
 
     // ===================================
-    // 16. MANUALLY END VOICE CALL
+    // 21. MANUALLY END VOICE CALL
     // ===================================
 
     function endCall() {
 
         setVoiceStatus("Ending call...");
 
-
-        // Cancel recording, requests and playback.
+        // Stop recording and playback immediately.
 
         controllerRef.current?.abort();
 
-
-        // Release microphone immediately.
-
         streamRef.current?.getTracks().forEach(
+
             track => track.stop()
+
         );
 
         setAudioEnergy(0);
+
+        // Backend cleanup is performed by the
+        // finally block in startCall().
 
     }
 
 
     // ===================================
-    // 17. HANDLE TEXT CONVERSATION
+    // 22. HANDLE TEXT CONVERSATION
     // ===================================
 
     async function sendMessage(event) {
@@ -888,10 +1350,15 @@ function App() {
         const customerMessage = message.trim();
 
         if (
+
             !customerMessage ||
+
             busyRef.current ||
+
             callActive ||
+
             !backendOnline
+
         ) return;
 
         busyRef.current = true;
@@ -911,23 +1378,30 @@ function App() {
         try {
 
             const result = await processMessage(
+
                 customerMessage,
+
                 "text",
+
                 controller.signal
+
             );
-
-
-            // Handle termination in text chat.
 
             if (result?.end_call === true) {
 
-                conversationEnded = true;
+                conversationEnded =
 
-                sessionRef.current = null;
+                    await closeBackendSession(
 
-                console.log(
-                    "[CHAT] Conversation ended."
-                );
+                        sessionRef.current
+
+                    );
+
+                if (conversationEnded) {
+
+                    sessionRef.current = null;
+
+                }
 
             }
 
@@ -948,39 +1422,621 @@ function App() {
             setLoading(false);
 
             setVoiceStatus(
+
                 conversationEnded
+
                     ? "Conversation ended"
+
                     : "Ready"
+
             );
 
         }
-
     }
 
 
     // ===================================
-    // 18. START NEW TEXT CONVERSATION
+    // 23. START NEW TEXT CONVERSATION
     // ===================================
 
-    function newConversation() {
+    async function newConversation() {
 
         if (busyRef.current) return;
 
-        resetConversation();
+        busyRef.current = true;
 
-        setVoiceStatus("Ready");
+        setLoading(true);
 
+        try {
+
+            if (sessionRef.current) {
+
+                const closed = await closeBackendSession(
+
+                    sessionRef.current
+
+                );
+
+                if (!closed) return;
+
+            }
+
+            resetConversation();
+
+            setVoiceStatus("Ready");
+
+        } finally {
+
+            busyRef.current = false;
+
+            setLoading(false);
+
+        }
     }
 
 
     // ===================================
-    // 19. BUILD USER INTERFACE
+    // 24. BUILD ANALYTICS PANEL
+    // ===================================
+
+    function renderAnalytics() {
+
+        const distribution =
+            analytics.intent_distribution || [];
+
+        const totalTurns = Math.max(
+
+            analytics.total_turns || 0,
+
+            1
+
+        );
+
+        return (
+
+            <section className="analytics-panel">
+
+                <div className="panel-heading">
+
+                    <div>
+
+                        <h2>Business Analytics</h2>
+
+                        <p>
+
+                            Persistent session and API metrics
+
+                        </p>
+
+                    </div>
+
+                    <button
+
+                        className="dashboard-button"
+
+                        onClick={() => refreshDashboard()}
+
+                        disabled={analyticsLoading}
+
+                    >
+
+                        {analyticsLoading
+
+                            ? "Refreshing..."
+
+                            : "Refresh"}
+
+                    </button>
+
+                </div>
+
+                {analyticsError && (
+
+                    <p className="error">
+
+                        {analyticsError}
+
+                    </p>
+
+                )}
+
+                <div className="analytics-grid">
+
+                    <div className="metric-card">
+
+                        <p>Total Sessions</p>
+
+                        <h2>{analytics.total_sessions}</h2>
+
+                    </div>
+
+                    <div className="metric-card">
+
+                        <p>Active Sessions</p>
+
+                        <h2>{analytics.active_sessions}</h2>
+
+                    </div>
+
+                    <div className="metric-card">
+
+                        <p>Ended Sessions</p>
+
+                        <h2>{analytics.ended_sessions}</h2>
+
+                    </div>
+
+                    <div className="metric-card">
+
+                        <p>Conversation Turns</p>
+
+                        <h2>{analytics.total_turns}</h2>
+
+                    </div>
+
+                    <div className="metric-card">
+
+                        <p>Average API Latency</p>
+
+                        <h2>
+
+                            {formatLatency(
+
+                                analytics.average_latency
+
+                            )} s
+
+                        </h2>
+
+                    </div>
+
+                    <div className="metric-card">
+
+                        <p>Average Session Duration</p>
+
+                        <h2>
+
+                            {formatDuration(
+
+                                analytics.average_session_duration
+
+                            )}
+
+                        </h2>
+
+                    </div>
+
+                    <div className="metric-card">
+
+                        <p>Minimum API Latency</p>
+
+                        <h2>
+
+                            {formatLatency(
+
+                                analytics.minimum_latency
+
+                            )} s
+
+                        </h2>
+
+                    </div>
+
+                    <div className="metric-card">
+
+                        <p>Maximum API Latency</p>
+
+                        <h2>
+
+                            {formatLatency(
+
+                                analytics.maximum_latency
+
+                            )} s
+
+                        </h2>
+
+                    </div>
+
+                </div>
+
+
+                {/* INTENT DISTRIBUTION */}
+
+                <div className="distribution-panel">
+
+                    <h3>Intent Distribution</h3>
+
+                    {distribution.length === 0 && (
+
+                        <p className="muted-text">
+
+                            No conversation data available.
+
+                        </p>
+
+                    )}
+
+                    {distribution.map(item => {
+
+                        const percentage =
+
+                            item.count / totalTurns * 100;
+
+                        return (
+
+                            <div
+
+                                className="distribution-item"
+
+                                key={item.intent}
+
+                            >
+
+                                <div className="distribution-label">
+
+                                    <span>
+
+                                        {formatIntent(item.intent)}
+
+                                    </span>
+
+                                    <span>
+
+                                        {item.count} turns
+
+                                        {" · "}
+
+                                        {percentage.toFixed(1)}%
+
+                                    </span>
+
+                                </div>
+
+                                <div className="distribution-track">
+
+                                    <div
+
+                                        className="distribution-fill"
+
+                                        style={{
+
+                                            width: `${Math.min(
+
+                                                percentage,
+
+                                                100
+
+                                            )}%`
+
+                                        }}
+
+                                    />
+
+                                </div>
+
+                            </div>
+
+                        );
+
+                    })}
+
+                </div>
+
+                <p className="muted-text">
+
+                    Last updated:{" "}
+
+                    {lastUpdated
+
+                        ? lastUpdated.toLocaleTimeString()
+
+                        : "-"}
+
+                </p>
+
+            </section>
+
+        );
+    }
+
+
+    // ===================================
+    // 25. BUILD CALL HISTORY PANEL
+    // ===================================
+
+    function renderCallHistory() {
+
+        return (
+
+            <section className="history-panel">
+
+                <div className="panel-heading">
+
+                    <div>
+
+                        <h2>Conversation History</h2>
+
+                        <p>
+
+                            Persistent session records
+
+                        </p>
+
+                    </div>
+
+                    <button
+
+                        className="dashboard-button"
+
+                        onClick={() => refreshDashboard()}
+
+                        disabled={analyticsLoading}
+
+                    >
+
+                        Refresh
+
+                    </button>
+
+                </div>
+
+                {analyticsError && (
+
+                    <p className="error">
+
+                        {analyticsError}
+
+                    </p>
+
+                )}
+
+                {callHistory.length === 0 ? (
+
+                    <p className="empty-state">
+
+                        No conversations have been recorded.
+
+                        Start a new conversation.
+
+                    </p>
+
+                ) : (
+
+                    <div className="history-table-wrapper">
+
+                        <table className="history-table">
+
+                            <thead>
+
+                                <tr>
+
+                                    <th>Session</th>
+
+                                    <th>Started</th>
+
+                                    <th>Status</th>
+
+                                    <th>Duration</th>
+
+                                    <th>Details</th>
+
+                                </tr>
+
+                            </thead>
+
+                            <tbody>
+
+                                {callHistory.map(call => (
+
+                                    <tr key={call.session_id}>
+
+                                        <td title={call.session_id}>
+
+                                            {call.session_id.slice(0, 12)}
+
+                                            ...
+
+                                        </td>
+
+                                        <td>
+
+                                            {formatDate(call.started_at)}
+
+                                        </td>
+
+                                        <td>
+
+                                            <span className={
+
+                                                `session-badge ${call.status}`
+
+                                            }>
+
+                                                {call.status}
+
+                                            </span>
+
+                                        </td>
+
+                                        <td>
+
+                                            {formatDuration(
+
+                                                call.duration_seconds
+
+                                            )}
+
+                                        </td>
+
+                                        <td>
+
+                                            <button
+
+                                                className="dashboard-button"
+
+                                                onClick={() =>
+
+                                                    viewCallHistory(
+
+                                                        call.session_id
+
+                                                    )
+
+                                                }
+
+                                            >
+
+                                                View
+
+                                            </button>
+
+                                        </td>
+
+                                    </tr>
+
+                                ))}
+
+                            </tbody>
+
+                        </table>
+
+                    </div>
+
+                )}
+
+
+                {/* HISTORICAL SESSION DETAILS */}
+
+                {historyLoading && (
+
+                    <p className="muted-text">
+
+                        Loading session details...
+
+                    </p>
+
+                )}
+
+                {historyError && (
+
+                    <p className="error">
+
+                        {historyError}
+
+                    </p>
+
+                )}
+
+                {selectedCall && (
+
+                    <div className="history-details">
+
+                        <div className="panel-heading">
+
+                            <h3>Session Details</h3>
+
+                            <button
+
+                                className="dashboard-button"
+
+                                onClick={closeHistoryDetails}
+
+                            >
+
+                                Close
+
+                            </button>
+
+                        </div>
+
+                        <p className="session-identifier">
+
+                            {selectedCall.session_id}
+
+                        </p>
+
+                        <div className="history-summary">
+
+                            <h3>Automatic Summary</h3>
+
+                            <p>
+
+                                {selectedCall.summary ||
+
+                                    "Summary available after the session ends."}
+
+                            </p>
+
+                        </div>
+
+                        <h3>Recorded Conversation Events</h3>
+
+                        <p className="muted-text">
+
+                            Personal conversation content is
+
+                            withheld in persistent storage.
+
+                        </p>
+
+                        {historicalTurns.map(turn => (
+
+                            <div
+
+                                className="historical-turn"
+
+                                key={turn.turn_id}
+
+                            >
+
+                                <div className="distribution-label">
+
+                                    <strong>
+
+                                        {formatIntent(turn.intent)}
+
+                                    </strong>
+
+                                    <span>
+
+                                        {formatLatency(turn.latency)} s
+
+                                    </span>
+
+                                </div>
+
+                                <p>{turn.customer_message}</p>
+
+                                <p>{turn.agent_response}</p>
+
+                                <small>
+
+                                    {formatDate(turn.created_at)}
+
+                                </small>
+
+                            </div>
+
+                        ))}
+
+                    </div>
+
+                )}
+
+            </section>
+
+        );
+    }
+
+
+    // ===================================
+    // 26. BUILD USER INTERFACE
     // ===================================
 
     return (
 
         <div className="dashboard">
-
 
             {/* HEADER */}
 
@@ -990,23 +2046,100 @@ function App() {
 
                     <h1>AI Business Calling Agent</h1>
 
-                    <p>Intelligent Customer Support System</p>
+                    <p>
+
+                        Intelligent Customer Support System
+
+                    </p>
 
                 </div>
 
                 <span className={
+
                     backendOnline
+
                         ? "status online"
+
                         : "status offline"
+
                 }>
 
                     {backendOnline
+
                         ? "Backend Online"
+
                         : "Backend Offline"}
 
                 </span>
 
             </header>
+
+
+            {/* NAVIGATION */}
+
+            <nav className="dashboard-tabs">
+
+                <button
+
+                    className={activeTab === "live"
+
+                        ? "tab-button selected"
+
+                        : "tab-button"}
+
+                    onClick={() => setActiveTab("live")}
+
+                >
+
+                    Live Conversation
+
+                </button>
+
+                <button
+
+                    className={activeTab === "analytics"
+
+                        ? "tab-button selected"
+
+                        : "tab-button"}
+
+                    onClick={() => {
+
+                        setActiveTab("analytics");
+
+                        refreshDashboard();
+
+                    }}
+
+                >
+
+                    Analytics
+
+                </button>
+
+                <button
+
+                    className={activeTab === "history"
+
+                        ? "tab-button selected"
+
+                        : "tab-button"}
+
+                    onClick={() => {
+
+                        setActiveTab("history");
+
+                        refreshDashboard();
+
+                    }}
+
+                >
+
+                    Call History
+
+                </button>
+
+            </nav>
 
 
             {/* LATENCY MONITORING */}
@@ -1017,7 +2150,7 @@ function App() {
 
                     <p>STT Latency</p>
 
-                    <h2>{sttLatency.toFixed(3)} s</h2>
+                    <h2>{formatLatency(sttLatency)} s</h2>
 
                 </div>
 
@@ -1025,7 +2158,7 @@ function App() {
 
                     <p>API Latency</p>
 
-                    <h2>{latency.toFixed(3)} s</h2>
+                    <h2>{formatLatency(latency)} s</h2>
 
                 </div>
 
@@ -1033,128 +2166,30 @@ function App() {
 
                     <p>TTS Latency</p>
 
-                    <h2>{ttsLatency.toFixed(3)} s</h2>
+                    <h2>{formatLatency(ttsLatency)} s</h2>
 
                 </div>
 
             </section>
 
 
-            {/* AUTOMATIC VOICE CALL PANEL */}
+            {/* LIVE SESSION INDICATOR */}
 
-            <section className="voice-panel">
+            {callActive && activeTab !== "live" && (
 
-                <div className={
-                    callActive
-                        ? "microphone-icon call-active"
-                        : "microphone-icon"
-                }>
+                <div className="active-call-banner">
 
-                    <svg
-                        width="38"
-                        height="38"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="1.8"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        aria-hidden="true"
-                    >
+                    <span>
 
-                        <rect
-                            x="9"
-                            y="2"
-                            width="6"
-                            height="13"
-                            rx="3"
-                        />
+                        Voice call active · {formatDuration(callDuration)}
 
-                        <path d="M5 10v2a7 7 0 0 0 14 0v-2" />
-
-                        <path d="M12 19v3M8 22h8" />
-
-                    </svg>
-
-                </div>
-
-                <h2>AI Customer Assistant</h2>
-
-
-                {/* CALL DURATION */}
-
-                <div className="call-duration">
-
-                    {formatDuration(callDuration)}
-
-                </div>
-
-
-                {/* VOICE STATUS */}
-
-                <p className="voice-status" role="status">
-
-                    {voiceStatus}
-
-                </p>
-
-
-                {/* LIVE MICROPHONE ENERGY */}
-
-                <div className="energy-meter">
-
-                    <div
-                        className="energy-fill"
-                        style={{
-                            width: `${
-                                Math.min(audioEnergy * 1000, 100)
-                            }%`
-                        }}
-                    />
-
-                </div>
-
-
-                {/* DETECTED CUSTOMER INTENT */}
-
-                <p className="detected-intent">
-
-                    Detected Intent:{" "}
-
-                    {intent.replaceAll("_", " ")}
-
-                </p>
-
-
-                {/* START AND END CALL BUTTONS */}
-
-                <div className="voice-controls">
-
-                    <button
-
-                        className="start-recording"
-
-                        onClick={startCall}
-
-                        disabled={
-                            callActive ||
-                            loading ||
-                            !backendOnline
-                        }
-
-                    >
-
-                        Start Call
-
-                    </button>
+                    </span>
 
                     <button
 
                         className="stop-recording"
 
                         onClick={endCall}
-
-                        disabled={!callActive}
 
                     >
 
@@ -1164,164 +2199,344 @@ function App() {
 
                 </div>
 
-
-                {/* SPOKEN TEXT RESPONSE OPTION */}
-
-                <label className="voice-option">
-
-                    <input
-
-                        type="checkbox"
-
-                        checked={voiceEnabled}
-
-                        disabled={callActive || loading}
-
-                        onChange={event =>
-                            setVoiceEnabled(
-                                event.target.checked
-                            )
-                        }
-
-                    />
-
-                    Enable spoken responses for text chat
-
-                </label>
-
-            </section>
+            )}
 
 
-            {/* CONVERSATION TRANSCRIPT */}
+            {/* LIVE CONVERSATION TAB */}
 
-            <section className="chat-container">
+            {activeTab === "live" && (
 
-                <div className="chat-header">
+                <>
 
-                    <h2>Live Conversation</h2>
+                    <section className="voice-panel">
 
-                    <button
+                        <div className={
 
-                        onClick={newConversation}
+                            callActive
 
-                        disabled={callActive || loading}
+                                ? "microphone-icon call-active"
 
-                    >
+                                : "microphone-icon"
 
-                        New Conversation
+                        }>
 
-                    </button>
+                            <svg
 
-                </div>
+                                width="38"
 
+                                height="38"
 
-                {/* DISPLAY CONVERSATION MESSAGES */}
+                                viewBox="0 0 24 24"
 
-                <div className="messages">
+                                fill="none"
 
-                    {messages.map((item, index) => (
+                                stroke="currentColor"
 
-                        <div
+                                strokeWidth="1.8"
 
-                            key={index}
+                                strokeLinecap="round"
 
-                            className={`message ${item.role}`}
+                                strokeLinejoin="round"
 
-                        >
+                                aria-hidden="true"
 
-                            <span className="message-role">
+                            >
 
-                                {item.role === "agent"
+                                <rect
 
-                                    ? "AI Agent"
+                                    x="9"
 
-                                    : item.source === "voice"
+                                    y="2"
 
-                                        ? "Customer · Voice"
+                                    width="6"
 
-                                        : "Customer"}
+                                    height="13"
 
-                            </span>
+                                    rx="3"
 
-                            <p>{item.text}</p>
+                                />
+
+                                <path d="M5 10v2a7 7 0 0 0 14 0v-2" />
+
+                                <path d="M12 19v3M8 22h8" />
+
+                            </svg>
 
                         </div>
 
-                    ))}
+                        <h2>AI Customer Assistant</h2>
 
-                    {loading && (
+                        <div className="call-duration">
 
-                        <div className="message agent">
+                            {formatDuration(callDuration)}
+
+                        </div>
+
+                        <p className="voice-status" role="status">
 
                             {voiceStatus}
 
+                        </p>
+
+
+                        {/* MICROPHONE ENERGY */}
+
+                        <div className="energy-meter">
+
+                            <div
+
+                                className="energy-fill"
+
+                                style={{
+
+                                    width: `${Math.min(
+
+                                        audioEnergy * 1000,
+
+                                        100
+
+                                    )}%`
+
+                                }}
+
+                            />
+
                         </div>
 
-                    )}
 
-                    <div ref={messagesEndRef} />
+                        {/* DETECTED INTENT */}
 
-                </div>
+                        <p className="detected-intent">
 
+                            Detected Intent:{" "}
 
-                {/* DISPLAY ERRORS */}
+                            {formatIntent(intent)}
 
-                {error && (
-
-                    <p className="error" role="alert">
-
-                        {error}
-
-                    </p>
-
-                )}
+                        </p>
 
 
-                {/* TEXT CONVERSATION INPUT */}
+                        {/* VOICE CONTROLS */}
 
-                <form
+                        <div className="voice-controls">
 
-                    className="input-container"
+                            <button
 
-                    onSubmit={sendMessage}
+                                className="start-recording"
 
-                >
+                                onClick={startCall}
 
-                    <input
+                                disabled={
 
-                        type="text"
+                                    callActive ||
 
-                        placeholder="Enter your message..."
+                                    loading ||
 
-                        value={message}
+                                    !backendOnline
 
-                        onChange={event =>
-                            setMessage(event.target.value)
-                        }
+                                }
 
-                        disabled={callActive || loading}
+                            >
 
-                    />
+                                Start Call
 
-                    <button
+                            </button>
 
-                        type="submit"
+                            <button
 
-                        disabled={
-                            callActive ||
-                            loading ||
-                            !backendOnline
-                        }
+                                className="stop-recording"
 
-                    >
+                                onClick={endCall}
 
-                        Send
+                                disabled={!callActive}
 
-                    </button>
+                            >
 
-                </form>
+                                End Call
 
-            </section>
+                            </button>
+
+                        </div>
+
+                        <label className="voice-option">
+
+                            <input
+
+                                type="checkbox"
+
+                                checked={voiceEnabled}
+
+                                disabled={callActive || loading}
+
+                                onChange={event =>
+
+                                    setVoiceEnabled(
+
+                                        event.target.checked
+
+                                    )
+
+                                }
+
+                            />
+
+                            Enable spoken responses for text chat
+
+                        </label>
+
+                    </section>
+
+
+                    {/* LIVE CONVERSATION TRANSCRIPT */}
+
+                    <section className="chat-container">
+
+                        <div className="chat-header">
+
+                            <h2>Live Conversation</h2>
+
+                            <button
+
+                                onClick={newConversation}
+
+                                disabled={callActive || loading}
+
+                            >
+
+                                New Conversation
+
+                            </button>
+
+                        </div>
+
+                        <div className="messages">
+
+                            {messages.map((item, index) => (
+
+                                <div
+
+                                    key={index}
+
+                                    className={`message ${item.role}`}
+
+                                >
+
+                                    <span className="message-role">
+
+                                        {item.role === "agent"
+
+                                            ? "AI Agent"
+
+                                            : item.source === "voice"
+
+                                                ? "Customer · Voice"
+
+                                                : "Customer"}
+
+                                    </span>
+
+                                    <p>{item.text}</p>
+
+                                </div>
+
+                            ))}
+
+                            {loading && (
+
+                                <div className="message agent">
+
+                                    {voiceStatus}
+
+                                </div>
+
+                            )}
+
+                            <div ref={messagesEndRef} />
+
+                        </div>
+
+
+                        {/* ERROR DISPLAY */}
+
+                        {error && (
+
+                            <p className="error" role="alert">
+
+                                {error}
+
+                            </p>
+
+                        )}
+
+
+                        {/* TEXT INPUT */}
+
+                        <form
+
+                            className="input-container"
+
+                            onSubmit={sendMessage}
+
+                        >
+
+                            <input
+
+                                type="text"
+
+                                placeholder="Enter your message..."
+
+                                value={message}
+
+                                onChange={event =>
+
+                                    setMessage(event.target.value)
+
+                                }
+
+                                disabled={callActive || loading}
+
+                            />
+
+                            <button
+
+                                type="submit"
+
+                                disabled={
+
+                                    callActive ||
+
+                                    loading ||
+
+                                    !backendOnline
+
+                                }
+
+                            >
+
+                                Send
+
+                            </button>
+
+                        </form>
+
+                    </section>
+
+                </>
+
+            )}
+
+
+            {/* ANALYTICS TAB */}
+
+            {activeTab === "analytics" &&
+
+                renderAnalytics()}
+
+
+            {/* HISTORY TAB */}
+
+            {activeTab === "history" &&
+
+                renderCallHistory()}
 
 
             {/* FOOTER */}
@@ -1333,7 +2548,8 @@ function App() {
                 <p>
 
                     Qwen | LangGraph | FastAPI |
-                    Whisper | Piper
+
+                    Whisper | Piper | SQLite
 
                 </p>
 
@@ -1342,12 +2558,11 @@ function App() {
         </div>
 
     );
-
 }
 
 
 // ===================================
-// 20. EXPORT APPLICATION
+// 27. EXPORT APPLICATION
 // ===================================
 
 export default App;

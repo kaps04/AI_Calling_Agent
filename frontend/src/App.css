@@ -1,96 +1,610 @@
-
 /* ===================================
-   19. CALL DURATION
-   =================================== */
+   BUSINESS DASHBOARD NAVIGATION
+=================================== */
 
-.call-duration {
+.dashboard-tabs {
 
-    margin: 16px 0;
+    display: flex;
 
-    font-size: 36px;
+    flex-wrap: wrap;
 
-    font-weight: 500;
+    gap: 8px;
 
-    letter-spacing: 3px;
+    margin: 24px 0;
 
-    color: #f1f5f9;
+    padding: 6px;
 
-    font-variant-numeric: tabular-nums;
+    border: 1px solid #293548;
+
+    background: #111827;
+
+    border-radius: 12px;
+
+}
+
+
+.tab-button {
+
+    flex: 1;
+
+    padding: 12px 18px;
+
+    border: none;
+
+    border-radius: 8px;
+
+    background: transparent;
+
+    color: #94a3b8;
+
+    font-size: 14px;
+
+    font-weight: 600;
+
+    cursor: pointer;
+
+    transition: 0.2s;
+
+}
+
+
+.tab-button:hover {
+
+    background: #1e293b;
+
+    color: #ffffff;
+
+}
+
+
+.tab-button.selected {
+
+    background: #2563eb;
+
+    color: #ffffff;
+
 }
 
 
 /* ===================================
-   20. ACTIVE CALL MICROPHONE
-   =================================== */
+   ANALYTICS AND HISTORY PANELS
+=================================== */
 
-.microphone-icon.call-active {
+.analytics-panel,
+.history-panel {
 
-    background: linear-gradient(
-        135deg,
-        #10b981,
-        #047857
-    );
+    background: #111827;
 
-    animation: active-call-pulse 2s infinite;
-}
+    border: 1px solid #293548;
 
-@keyframes active-call-pulse {
+    border-radius: 14px;
 
-    0% {
+    padding: 24px;
 
-        box-shadow:
-            0 0 0 0 rgba(16, 185, 129, 0.4);
+    margin-top: 24px;
 
-    }
-
-    70% {
-
-        box-shadow:
-            0 0 0 24px rgba(16, 185, 129, 0);
-
-    }
-
-    100% {
-
-        box-shadow:
-            0 0 0 0 rgba(16, 185, 129, 0);
-
-    }
 }
 
 
-/* ===================================
-   21. MICROPHONE ENERGY METER
-   =================================== */
+.panel-heading {
 
-.energy-meter {
+    display: flex;
 
-    width: 240px;
+    justify-content: space-between;
 
-    max-width: 100%;
+    align-items: center;
 
-    height: 7px;
+    flex-wrap: wrap;
 
-    margin: 20px auto;
+    gap: 16px;
+
+    margin-bottom: 24px;
+
+}
+
+
+.panel-heading h2,
+.panel-heading h3 {
+
+    margin: 0 0 6px;
+
+    color: #f8fafc;
+
+}
+
+
+.panel-heading p {
+
+    color: #94a3b8;
+
+    font-size: 14px;
+
+    margin: 0;
+
+}
+
+
+.dashboard-button {
+
+    padding: 9px 16px;
+
+    background: #1e293b;
+
+    color: #e2e8f0;
+
+    border: 1px solid #334155;
+
+    border-radius: 8px;
+
+    cursor: pointer;
+
+    font-size: 13px;
+
+}
+
+
+.dashboard-button:hover {
 
     background: #334155;
 
-    border-radius: 10px;
-
-    overflow: hidden;
 }
 
-.energy-fill {
+
+.dashboard-button:disabled {
+
+    opacity: 0.5;
+
+    cursor: not-allowed;
+
+}
+
+
+/* ===================================
+   ANALYTICS METRIC CARDS
+=================================== */
+
+.analytics-grid {
+
+    display: grid;
+
+    grid-template-columns:
+        repeat(auto-fit, minmax(190px, 1fr));
+
+    gap: 16px;
+
+    margin-bottom: 28px;
+
+}
+
+
+.analytics-grid .metric-card {
+
+    padding: 20px;
+
+    background: #0f172a;
+
+    border: 1px solid #293548;
+
+    border-radius: 12px;
+
+    text-align: left;
+
+}
+
+
+.analytics-grid .metric-card p {
+
+    color: #94a3b8;
+
+    font-size: 13px;
+
+}
+
+
+.analytics-grid .metric-card h2 {
+
+    color: #f8fafc;
+
+    font-size: 28px;
+
+    margin-top: 12px;
+
+}
+
+
+/* ===================================
+   INTENT DISTRIBUTION
+=================================== */
+
+.distribution-panel {
+
+    background: #0f172a;
+
+    border: 1px solid #293548;
+
+    border-radius: 12px;
+
+    padding: 24px;
+
+    margin-bottom: 20px;
+
+}
+
+
+.distribution-panel h3 {
+
+    margin-bottom: 24px;
+
+    color: #f8fafc;
+
+}
+
+
+.distribution-item {
+
+    margin-bottom: 20px;
+
+}
+
+
+.distribution-label {
+
+    display: flex;
+
+    justify-content: space-between;
+
+    align-items: center;
+
+    gap: 10px;
+
+    margin-bottom: 10px;
+
+    font-size: 14px;
+
+    color: #cbd5e1;
+
+}
+
+
+.distribution-label span:first-child {
+
+    text-transform: capitalize;
+
+}
+
+
+.distribution-track {
+
+    background: #253247;
+
+    border-radius: 8px;
+
+    height: 10px;
+
+    overflow: hidden;
+
+}
+
+
+.distribution-fill {
 
     height: 100%;
 
     background: linear-gradient(
+
         90deg,
-        #10b981,
+
+        #2563eb,
+
         #38bdf8
+
     );
+
+    border-radius: 8px;
+
+    transition: width 0.4s ease;
+
+}
+
+
+/* ===================================
+   CALL HISTORY TABLE
+=================================== */
+
+.history-table-wrapper {
+
+    width: 100%;
+
+    overflow-x: auto;
+
+}
+
+
+.history-table {
+
+    width: 100%;
+
+    border-collapse: collapse;
+
+    text-align: left;
+
+    min-width: 650px;
+
+}
+
+
+.history-table th {
+
+    padding: 14px;
+
+    background: #1e293b;
+
+    color: #94a3b8;
+
+    font-size: 13px;
+
+}
+
+
+.history-table td {
+
+    padding: 16px 14px;
+
+    border-bottom: 1px solid #293548;
+
+    font-size: 14px;
+
+    color: #e2e8f0;
+
+}
+
+
+.history-table tbody tr:hover {
+
+    background: #182234;
+
+}
+
+
+/* ===================================
+   SESSION STATUS
+=================================== */
+
+.session-badge {
+
+    display: inline-block;
+
+    padding: 5px 10px;
+
+    border-radius: 6px;
+
+    font-size: 12px;
+
+    font-weight: 600;
+
+    text-transform: capitalize;
+
+}
+
+
+.session-badge.active {
+
+    color: #86efac;
+
+    background: #14532d;
+
+}
+
+
+.session-badge.ended {
+
+    color: #cbd5e1;
+
+    background: #334155;
+
+}
+
+
+/* ===================================
+   HISTORY DETAILS
+=================================== */
+
+.history-details {
+
+    margin-top: 28px;
+
+    padding: 24px;
+
+    background: #0f172a;
+
+    border: 1px solid #293548;
+
+    border-radius: 12px;
+
+}
+
+
+.session-identifier {
+
+    color: #94a3b8;
+
+    font-family: monospace;
+
+    font-size: 13px;
+
+    overflow-wrap: anywhere;
+
+}
+
+
+.history-summary {
+
+    background: #172554;
+
+    padding: 20px;
 
     border-radius: 10px;
 
-    transition: width 0.08s linear;
+    margin: 20px 0;
+
+}
+
+
+.history-summary h3 {
+
+    color: #93c5fd;
+
+    margin-bottom: 12px;
+
+}
+
+
+.history-summary p {
+
+    color: #dbeafe;
+
+    line-height: 1.7;
+
+}
+
+
+.historical-turn {
+
+    padding: 16px;
+
+    margin-top: 12px;
+
+    background: #111827;
+
+    border: 1px solid #293548;
+
+    border-radius: 8px;
+
+}
+
+
+.historical-turn p {
+
+    font-size: 14px;
+
+    color: #cbd5e1;
+
+    margin: 8px 0;
+
+}
+
+
+.historical-turn small {
+
+    color: #64748b;
+
+}
+
+
+/* ===================================
+   ACTIVE CALL BANNER
+=================================== */
+
+.active-call-banner {
+
+    display: flex;
+
+    align-items: center;
+
+    justify-content: space-between;
+
+    gap: 12px;
+
+    padding: 14px;
+
+    margin: 15px 0;
+
+    border-radius: 10px;
+
+    background: #14532d;
+
+    color: #dcfce7;
+
+}
+
+
+/* ===================================
+   ADDITIONAL TEXT STYLES
+=================================== */
+
+.muted-text {
+
+    color: #94a3b8;
+
+    font-size: 13px;
+
+    line-height: 1.7;
+
+}
+
+
+.empty-state {
+
+    padding: 40px 20px;
+
+    text-align: center;
+
+    color: #94a3b8;
+
+}
+
+
+/* ===================================
+   RESPONSIVE DESIGN
+=================================== */
+
+@media (max-width: 700px) {
+
+    .dashboard-tabs {
+
+        gap: 4px;
+
+    }
+
+    .tab-button {
+
+        font-size: 12px;
+
+        padding: 10px;
+
+    }
+
+    .analytics-panel,
+    .history-panel {
+
+        padding: 16px;
+
+    }
+
+    .analytics-grid {
+
+        grid-template-columns: repeat(2, 1fr);
+
+        gap: 10px;
+
+    }
+
+    .analytics-grid .metric-card {
+
+        padding: 14px;
+
+    }
+
+    .analytics-grid .metric-card h2 {
+
+        font-size: 23px;
+
+    }
+
+    .distribution-panel {
+
+        padding: 16px;
+
+    }
+
 }

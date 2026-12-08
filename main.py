@@ -19,7 +19,10 @@ from pydantic import BaseModel
 
 # Import our existing LangGraph agent.
 
-from agent_memory import agent
+from agent_memory import (
+    agent,
+    initialize_agent_database
+)
 
 # Import Speech-to-Text module.
 
@@ -32,6 +35,20 @@ from tts import generate_speech
 
 from customer_router import router as customer_router
 
+# Call history and analytics.
+
+from history_router import router as history_router
+
+from call_history import (
+
+    initialize_history_database,
+
+    save_conversation_turn,
+
+    get_call
+
+)
+from telephony_router import router as telephony_router
 # ===================================
 # 2. CREATE FASTAPI APPLICATION
 # ===================================
@@ -50,6 +67,15 @@ app = FastAPI(
 # ===================================
 
 app.include_router(customer_router)
+# Register history and analytics endpoints.
+
+app.include_router(history_router)
+app.include_router(telephony_router)
+# Initialize required database tables.
+
+initialize_agent_database()
+
+initialize_history_database()
 # ===================================
 # 3. CONFIGURE CORS
 # ===================================
@@ -178,7 +204,25 @@ def chat(request: ChatRequest):
     # generate a new unique session ID.
 
     session_id = request.session_id or str(uuid4())
+    # Reject messages sent to completed sessions.
 
+    existing_session = get_call(session_id)
+
+    if (
+
+    existing_session
+
+    and existing_session["status"] == "ended"
+
+):
+
+     raise HTTPException(
+
+        status_code=409,
+
+        detail="This session has ended. Start a new conversation."
+
+    ) 
     # Connect the session ID to LangGraph's
     # thread ID for conversation memory.
 
@@ -229,8 +273,41 @@ def chat(request: ChatRequest):
         # -----------------------------------
         # 7.4. RETURN CHAT RESPONSE
         # -----------------------------------
+                # ===================================
+        # SAVE CALL HISTORY
+        # ===================================
 
-            return ChatResponse(
+        try:
+
+            save_conversation_turn(
+
+                session_id=session_id,
+
+                message=message,
+
+                response=result["response"],
+
+                intent=result["intent"],
+
+                latency=latency,
+
+                end_call=result.get(
+                    "end_call",
+                    False
+                )
+
+            )
+
+        except Exception as error:
+
+            print(
+
+                "[HISTORY ERROR]",
+
+                type(error).__name__
+
+            )
+        return ChatResponse(
 
             session_id=session_id,
 

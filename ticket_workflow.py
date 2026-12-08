@@ -120,7 +120,7 @@ def normalize_command(message):
 def detect_ticket_operation(message):
 
     message = normalize_command(message)
-
+    
     # List all customer tickets.
 
     list_patterns = [
@@ -132,6 +132,10 @@ def detect_ticket_operation(message):
         r"\blist tickets\b",
 
         r"\ball tickets\b"
+
+        r"\b(?:my )?latest ticket\b",
+
+        r"\bmost recent ticket\b",
 
     ]
 

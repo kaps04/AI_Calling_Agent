@@ -81,7 +81,7 @@ from ticket_workflow import (
 )
 
 
-# Appointment scheduling and lead generation.
+# Appointment and sales lead management.
 
 from business_workflow import (
     BusinessWorkflowState,
@@ -89,6 +89,14 @@ from business_workflow import (
     start_business_workflow,
     process_business_workflow,
     initialize_business_tables
+)
+
+
+# Contextual conversation management.
+
+from context_manager import (
+    manage_context,
+    finalize_context_response
 )
 
 
@@ -128,50 +136,76 @@ MORE_HELP_MESSAGE = (
 
 class AgentState(TypedDict, total=False):
 
-    # General conversation information.
+    # -----------------------------------
+    # GENERAL CONVERSATION STATE
+    # -----------------------------------
 
     message: str
+
     intent: str
+
     previous_intent: str
+
     response: str
 
-    # Order status workflow.
+
+    # -----------------------------------
+    # ORDER TRACKING STATE
+    # -----------------------------------
 
     order_id: str
+
     awaiting_order_id: bool
 
-    # Customer registration workflow.
+
+    # -----------------------------------
+    # CUSTOMER BUSINESS WORKFLOWS
+    # -----------------------------------
 
     customer_workflow: CustomerWorkflowState
 
-    # Identity verification workflow.
-
     identity_workflow: IdentityWorkflowState
-
-    # Customer profile update workflow.
 
     update_workflow: CustomerUpdateState
 
-    # Support ticket workflow.
-
     ticket_workflow: TicketWorkflowState
-
-    # Appointment and sales lead workflow.
 
     business_workflow: BusinessWorkflowState
 
-    # Call management information.
+
+    # -----------------------------------
+    # CONTEXT MANAGEMENT STATE
+    # -----------------------------------
+
+    paused_workflows: list[dict]
+
+    awaiting_resume: bool
+
+    context_reply: bool
+
+    context_notice: str
+
+    switch_intent: str
+
+    context_before_step: str
+
+    context_before_intent: str
+
+    repeated_attempts: int
+
+
+    # -----------------------------------
+    # CALL MANAGEMENT STATE
+    # -----------------------------------
 
     end_call: bool
+
     awaiting_more_help: bool
 
 
 # ===================================
-# 4. DEFINE BUSINESS WORKFLOW MAPPING
+# 4. DEFINE WORKFLOW MAPPING
 # ===================================
-
-# Centralized workflow configuration.
-# Future workflows can be added here.
 
 WORKFLOW_MAPPING = {
 
@@ -194,7 +228,7 @@ WORKFLOW_MAPPING = {
 
 
 # ===================================
-# 5. INITIALIZE REQUIRED DATABASE TABLES
+# 5. INITIALIZE DATABASE TABLES
 # ===================================
 
 def initialize_agent_database():
@@ -214,6 +248,8 @@ def initialize_agent_database():
 
 def add_more_help(response):
 
+    # Avoid repeating the same question.
+
     if "anything else" in response.lower():
 
         return response
@@ -222,12 +258,10 @@ def add_more_help(response):
 
 
 # ===================================
-# 7. GET ACTIVE BUSINESS WORKFLOW
+# 7. FIND ACTIVE BUSINESS WORKFLOW
 # ===================================
 
 def get_active_workflow(state):
-
-    # Check every registered business workflow.
 
     for state_key, workflow_name in WORKFLOW_MAPPING.items():
 
@@ -251,10 +285,14 @@ def get_active_workflow(state):
 
 def check_call_node(state):
 
-    message = state.get("message", "")
+    message = state.get(
+        "message",
+        ""
+    )
 
     previous_response = state.get(
-        "response", ""
+        "response",
+        ""
     ).lower()
 
     active_workflow = get_active_workflow(
@@ -271,12 +309,22 @@ def check_call_node(state):
 
     ]
 
-    # Contextual goodbye commands should
-    # not interrupt unfinished workflows.
+    # -----------------------------------
+    # IDENTIFY CONTEXTUAL GOODBYE
+    # -----------------------------------
+
+    # A simple "no" should only terminate a call
+    # when the agent previously asked whether
+    # the customer needs further assistance.
 
     awaiting_more_help = (
 
         active_workflow is None
+
+        and not state.get(
+            "awaiting_resume",
+            False
+        )
 
         and not state.get(
             "awaiting_order_id",
@@ -292,6 +340,8 @@ def check_call_node(state):
         )
 
     )
+
+    # Detect explicit or contextual termination.
 
     end_call = should_end_call(
 
@@ -336,18 +386,19 @@ def end_call_node(
 
     session_id = config["configurable"]["thread_id"]
 
-    # Remove verified identity and pending OTPs.
+    # Remove customer identity verification.
 
     clear_verification(session_id)
 
-    # Reset all unfinished workflows.
+    # Reset active and paused workflows.
 
     return {
 
         "intent": "end_call",
 
         "previous_intent": state.get(
-            "intent", ""
+            "intent",
+            ""
         ),
 
         "response": get_goodbye_response(),
@@ -359,6 +410,9 @@ def end_call_node(
         "awaiting_order_id": False,
 
         "order_id": "",
+
+
+        # Reset business workflows.
 
         "customer_workflow":
             initialize_customer_state(),
@@ -373,19 +427,113 @@ def end_call_node(
             initialize_ticket_state(),
 
         "business_workflow":
-            initialize_business_state()
+            initialize_business_state(),
+
+
+        # Reset contextual conversation memory.
+
+        "paused_workflows": [],
+
+        "awaiting_resume": False,
+
+        "context_reply": False,
+
+        "context_notice": "",
+
+        "switch_intent": "",
+
+        "context_before_step": "",
+
+        "context_before_intent": "",
+
+        "repeated_attempts": 0
 
     }
 
 
 # ===================================
-# 11. CHECK ACTIVE WORKFLOW
+# 11. MANAGE ACTIVE CONVERSATION CONTEXT
 # ===================================
 
-def check_workflow_node(state):
+def check_workflow_node(
+    state,
+    config: RunnableConfig
+):
+
+    session_id = config["configurable"]["thread_id"]
+
+    # Determine whether the customer wants to:
+    #
+    # 1. Continue the current workflow.
+    # 2. Switch to a different request.
+    # 3. Resume a paused workflow.
+    # 4. Discard paused requests.
+
+    updates = manage_context(
+
+        state,
+
+        session_id,
+
+        WORKFLOW_MAPPING
+
+    )
+
+    updated_state = {
+
+        **state,
+
+        **updates
+
+    }
+
+    # -----------------------------------
+    # HANDLE CONTEXT-ONLY RESPONSE
+    # -----------------------------------
+
+    # For example, the customer says "yes"
+    # after being asked to resume registration.
+
+    if updates.get("context_reply", False):
+
+        print("[CONTEXT] Context-only response.")
+
+        return updates
+
+    # -----------------------------------
+    # HANDLE NEW CUSTOMER INTENT
+    # -----------------------------------
+
+    if updates.get("switch_intent"):
+
+        updates["previous_intent"] = state.get(
+
+            "intent",
+
+            ""
+
+        )
+
+        updates["intent"] = updates["switch_intent"]
+
+        print(
+
+            "[CONTEXT] Switching to:",
+
+            updates["switch_intent"]
+
+        )
+
+        return updates
+
+    # -----------------------------------
+    # CONTINUE EXISTING BUSINESS WORKFLOW
+    # -----------------------------------
 
     active_workflow = get_active_workflow(
-        state
+
+        updated_state
+
     )
 
     if active_workflow:
@@ -398,34 +546,75 @@ def check_workflow_node(state):
 
         )
 
-        return {
+        updates["previous_intent"] = state.get(
 
-            "previous_intent": state.get(
-                "intent", ""
-            ),
+            "intent",
 
-            "intent": active_workflow
+            ""
 
-        }
+        )
 
-    return {}
+        updates["intent"] = active_workflow
+
+    return updates
 
 
 # ===================================
-# 12. ROUTE ACTIVE WORKFLOW
+# 12. ROUTE CONVERSATION CONTEXT
 # ===================================
 
 def route_active_workflow(state):
 
-    active_workflow = get_active_workflow(
-        state
+    # -----------------------------------
+    # CONTEXT-ONLY RESPONSE
+    # -----------------------------------
+
+    if state.get("context_reply", False):
+
+        return "finalize_context"
+
+    # -----------------------------------
+    # CONTEXTUAL INTENT SWITCHING
+    # -----------------------------------
+
+    switch_intent = state.get(
+
+        "switch_intent",
+
+        ""
+
     )
+
+    if switch_intent:
+
+        # Order tracking requires classification
+        # to extract any supplied order identifier.
+
+        if switch_intent == "order_status":
+
+            return "classify"
+
+        return ROUTES.get(
+
+            switch_intent,
+
+            "clarification"
+
+        )
+
+    # -----------------------------------
+    # CONTINUE ACTIVE WORKFLOW
+    # -----------------------------------
+
+    active_workflow = get_active_workflow(state)
 
     if active_workflow:
 
         return active_workflow
 
-    # Classify only when no workflow is active.
+    # -----------------------------------
+    # CLASSIFY NEW CUSTOMER REQUEST
+    # -----------------------------------
 
     return "classify"
 
@@ -460,19 +649,67 @@ def extract_order_id(message):
 def classify_node(state):
 
     message = state.get(
-        "message", ""
+
+        "message",
+
+        ""
+
     ).strip()
 
     previous_intent = state.get(
-        "intent", ""
+
+        "intent",
+
+        ""
+
     )
 
     awaiting_order_id = state.get(
-        "awaiting_order_id", False
+
+        "awaiting_order_id",
+
+        False
+
+    )
+
+    switch_intent = state.get(
+
+        "switch_intent",
+
+        ""
+
     )
 
     # -----------------------------------
-    # NORMALIZE SPOKEN ORDER NUMBERS
+    # HANDLE ORDER INQUIRY CANCELLATION
+    # -----------------------------------
+
+    command = message.lower().strip(" .!?")
+
+    if awaiting_order_id and command in {
+
+        "cancel",
+
+        "stop",
+
+        "never mind"
+
+    }:
+
+        return {
+
+            "previous_intent": previous_intent,
+
+            "intent": "clarification",
+
+            "order_id": "",
+
+            "awaiting_order_id": False
+
+        }
+
+    # -----------------------------------
+    # NORMALIZE SPOKEN ORDER IDENTIFIERS
     # -----------------------------------
 
     normalized_message = normalize_customer_message(
@@ -484,7 +721,9 @@ def classify_node(state):
     )
 
     order_id = extract_order_id(
+
         normalized_message
+
     )
 
     # -----------------------------------
@@ -522,15 +761,25 @@ def classify_node(state):
         }
 
     # -----------------------------------
-    # CLASSIFY NEW CUSTOMER REQUEST
+    # USE CONTEXTUAL INTENT WHEN AVAILABLE
     # -----------------------------------
 
-    detected_intent = classify_intent(message)
+    # Avoid unnecessary LLM classification
+    # when the context manager has already
+    # recognized the customer's new request.
+
+    detected_intent = (
+
+        switch_intent
+
+        or classify_intent(message)
+
+    )
 
     print("[INTENT]", detected_intent)
 
     # -----------------------------------
-    # HANDLE ORDER INQUIRY
+    # HANDLE ORDER STATUS REQUEST
     # -----------------------------------
 
     if detected_intent == "order_status":
@@ -544,26 +793,6 @@ def classify_node(state):
             "order_id": order_id,
 
             "awaiting_order_id": not bool(order_id)
-
-        }
-
-    # -----------------------------------
-    # CANCEL PENDING ORDER INQUIRY
-    # -----------------------------------
-
-    if awaiting_order_id and message.lower().strip(
-        " .!?"
-    ) in {"cancel", "stop", "never mind"}:
-
-        return {
-
-            "previous_intent": previous_intent,
-
-            "intent": "clarification",
-
-            "order_id": "",
-
-            "awaiting_order_id": False
 
         }
 
@@ -608,7 +837,7 @@ def classify_node(state):
         }
 
     # -----------------------------------
-    # HANDLE ALL OTHER INTENTS
+    # HANDLE OTHER INTENTS
     # -----------------------------------
 
     return {
@@ -633,10 +862,16 @@ def order_node(state):
     print("[ORDER] Processing order inquiry.")
 
     order_id = state.get(
-        "order_id", ""
+
+        "order_id",
+
+        ""
+
     )
 
-    # Ask for missing order ID.
+    # -----------------------------------
+    # REQUEST MISSING ORDER ID
+    # -----------------------------------
 
     if not order_id:
 
@@ -645,6 +880,7 @@ def order_node(state):
             "response": (
 
                 "Certainly! I can help you track "
+
                 "your order. "
 
                 "May I have your order ID?"
@@ -655,12 +891,16 @@ def order_node(state):
 
         }
 
-    # Retrieve order status from SQLite.
+    # -----------------------------------
+    # RETRIEVE ORDER STATUS
+    # -----------------------------------
 
     try:
 
         status = get_order_status(
+
             order_id
+
         )
 
     except Exception:
@@ -670,6 +910,7 @@ def order_node(state):
             "response": (
 
                 "I am currently unable to retrieve "
+
                 "your order information. "
 
                 "Please try again later."
@@ -682,9 +923,17 @@ def order_node(state):
 
         }
 
-    # Handle unknown order.
+    # -----------------------------------
+    # HANDLE INVALID ORDER ID
+    # -----------------------------------
 
-    if not status or str(status).lower() == "order not found":
+    if (
+
+        not status
+
+        or str(status).lower() == "order not found"
+
+    ):
 
         return {
 
@@ -693,6 +942,7 @@ def order_node(state):
                 "I could not find that order. "
 
                 "Please check your order ID "
+
                 "and provide it again."
 
             ),
@@ -702,6 +952,10 @@ def order_node(state):
             "order_id": ""
 
         }
+
+    # -----------------------------------
+    # RETURN ORDER INFORMATION
+    # -----------------------------------
 
     response = (
 
@@ -736,11 +990,17 @@ def customer_registration_node(state):
 
     )
 
+    # Start new registration.
+
     if customer_state.get(
+
         "active_workflow"
+
     ) != "customer_registration":
 
         customer_state = start_registration()
+
+    # Continue registration.
 
     else:
 
@@ -755,7 +1015,11 @@ def customer_registration_node(state):
     response = customer_state["response"]
 
     if customer_state.get(
-        "registration_success", False
+
+        "registration_success",
+
+        False
+
     ):
 
         response = add_more_help(response)
@@ -796,8 +1060,12 @@ def customer_lookup_node(
 
     )
 
+    # Start identity verification.
+
     if identity_state.get(
+
         "active_workflow"
+
     ) != "customer_lookup":
 
         identity_state = start_identity_verification(
@@ -805,6 +1073,8 @@ def customer_lookup_node(
             session_id
 
         )
+
+    # Continue verification.
 
     else:
 
@@ -854,8 +1124,12 @@ def customer_update_node(
 
     )
 
+    # Start a new update request.
+
     if update_state.get(
+
         "active_workflow"
+
     ) != "customer_update":
 
         update_state = start_customer_update(
@@ -865,6 +1139,8 @@ def customer_update_node(
             session_id
 
         )
+
+    # Continue the existing update.
 
     else:
 
@@ -914,8 +1190,12 @@ def support_ticket_node(
 
     )
 
+    # Start a new support request.
+
     if ticket_state.get(
+
         "active_workflow"
+
     ) != "support_ticket":
 
         ticket_state = start_ticket_workflow(
@@ -925,6 +1205,8 @@ def support_ticket_node(
             session_id
 
         )
+
+    # Continue the existing support request.
 
     else:
 
@@ -964,9 +1246,6 @@ def business_request_node(
 
     print("[BUSINESS] Processing business request.")
 
-    # Use the current session for identity
-    # verification and workflow memory.
-
     session_id = config["configurable"]["thread_id"]
 
     business_state = state.get(
@@ -977,12 +1256,12 @@ def business_request_node(
 
     )
 
-    # -----------------------------------
-    # START NEW BUSINESS REQUEST
-    # -----------------------------------
+    # Start appointment or sales workflow.
 
     if business_state.get(
+
         "active_workflow"
+
     ) != "business_request":
 
         business_state = start_business_workflow(
@@ -993,9 +1272,7 @@ def business_request_node(
 
         )
 
-    # -----------------------------------
-    # CONTINUE EXISTING BUSINESS REQUEST
-    # -----------------------------------
+    # Continue the existing business workflow.
 
     else:
 
@@ -1008,10 +1285,6 @@ def business_request_node(
             session_id
 
         )
-
-    # -----------------------------------
-    # RETURN UPDATED WORKFLOW STATE
-    # -----------------------------------
 
     return {
 
@@ -1039,7 +1312,9 @@ def refund_node(state):
     try:
 
         response = answer_question(
+
             state["message"]
+
         )
 
     except Exception:
@@ -1047,6 +1322,7 @@ def refund_node(state):
         response = (
 
             "I am currently unable to retrieve "
+
             "the refund policy. "
 
             "Please try again later."
@@ -1073,7 +1349,9 @@ def hours_node(state):
     try:
 
         response = answer_question(
+
             state["message"]
+
         )
 
     except Exception:
@@ -1081,6 +1359,7 @@ def hours_node(state):
         response = (
 
             "I am currently unable to retrieve "
+
             "our business hours. "
 
             "Please try again later."
@@ -1107,7 +1386,9 @@ def general_node(state):
     try:
 
         response = answer_question(
+
             state["message"]
+
         )
 
     except Exception:
@@ -1115,6 +1396,7 @@ def general_node(state):
         response = (
 
             "I am currently unable to retrieve "
+
             "that information. "
 
             "Please try again later."
@@ -1146,12 +1428,15 @@ def human_support_node(state):
         "response": (
 
             "I understand that you would like "
+
             "to speak with a human representative. "
 
             "Live agent transfer is not currently "
+
             "available in this system. "
 
             "However, I can help you create "
+
             "a support ticket or request an appointment."
 
         ),
@@ -1179,12 +1464,13 @@ You are a friendly AI customer support assistant.
 
 Respond naturally, politely and concisely.
 
-You can assist customers with:
+You can help customers with:
 
 - Order tracking.
 - Customer registration.
-- Account verification.
-- Customer profile updates.
+- Identity verification.
+- Customer account lookup.
+- Profile updates.
 - Support tickets.
 - Appointment requests.
 - Sales inquiries.
@@ -1194,14 +1480,14 @@ Do not invent company policies.
 
 Do not invent customer information.
 
-Do not invent order or ticket IDs.
+Do not invent order IDs or support ticket IDs.
 
 Do not claim to have verified customer identity.
 
 Do not claim to have modified database records.
 
 Do not claim to have created appointments,
-tickets or sales leads.
+support tickets or sales leads.
 
 Actual business operations are handled by
 dedicated business workflows.
@@ -1217,13 +1503,19 @@ dedicated business workflows.
             messages=[
 
                 {
+
                     "role": "system",
+
                     "content": system_prompt
+
                 },
 
                 {
+
                     "role": "user",
+
                     "content": message
+
                 }
 
             ],
@@ -1249,16 +1541,21 @@ dedicated business workflows.
         response = (
 
             "Hello! I am your AI customer "
+
             "support assistant. "
 
             "How can I help you?"
 
         )
 
-    # Preserve unfinished order inquiries.
+    # Preserve an unfinished order inquiry.
 
     if state.get(
-        "awaiting_order_id", False
+
+        "awaiting_order_id",
+
+        False
+
     ):
 
         response += (
@@ -1280,13 +1577,14 @@ dedicated business workflows.
 
 def clarification_node(state):
 
-    print("[CLARIFICATION] Requesting more information.")
+    print("[CLARIFICATION] Requesting clarification.")
 
     return {
 
         "response": (
 
             "Could you please provide a little "
+
             "more information about what you need? "
 
             "I can help with order tracking, "
@@ -1317,12 +1615,63 @@ def clarification_node(state):
 
 
 # ===================================
-# 27. DEFINE INTENT ROUTING
+# 27. FINALIZE CONTEXTUAL RESPONSE
+# ===================================
+
+def finalize_context_node(state):
+
+    # Add contextual switching notices.
+    #
+    # Detect repeated workflow steps.
+    #
+    # Offer to resume paused workflows
+    # after the current request is completed.
+
+    updates = finalize_context_response(
+
+        state,
+
+        WORKFLOW_MAPPING
+
+    )
+
+    paused_workflows = state.get(
+
+        "paused_workflows",
+
+        []
+
+    )
+
+    if paused_workflows:
+
+        print(
+
+            "[CONTEXT] Paused workflows:",
+
+            len(paused_workflows)
+
+        )
+
+    if updates.get("awaiting_resume", False):
+
+        print("[CONTEXT] Offering workflow resumption.")
+
+    if updates.get("repeated_attempts", 0) >= 2:
+
+        print("[CONTEXT] Repeated input recovery.")
+
+    return updates
+
+
+# ===================================
+# 28. DEFINE INTENT ROUTING
 # ===================================
 
 ROUTES = {
 
-    "order_status": "order",
+    "order_status":
+        "order",
 
     "customer_registration":
         "customer_registration",
@@ -1339,23 +1688,29 @@ ROUTES = {
     "business_request":
         "business_request",
 
-    "refund": "refund",
+    "refund":
+        "refund",
 
-    "business_hours": "hours",
+    "business_hours":
+        "hours",
 
-    "general": "general",
+    "general":
+        "general",
 
-    "human_support": "human_support",
+    "human_support":
+        "human_support",
 
-    "chitchat": "chitchat",
+    "chitchat":
+        "chitchat",
 
-    "clarification": "clarification"
+    "clarification":
+        "clarification"
 
 }
 
 
 # ===================================
-# 28. ROUTE CLASSIFIED INTENT
+# 29. ROUTE CLASSIFIED INTENT
 # ===================================
 
 def route_intent(state):
@@ -1378,7 +1733,7 @@ def route_intent(state):
 
 
 # ===================================
-# 29. DEFINE SPECIALIZED AGENT NODES
+# 30. DEFINE SPECIALIZED AGENT NODES
 # ===================================
 
 AGENT_NODES = {
@@ -1423,14 +1778,14 @@ AGENT_NODES = {
 
 
 # ===================================
-# 30. CREATE LANGGRAPH WORKFLOW
+# 31. CREATE LANGGRAPH WORKFLOW
 # ===================================
 
 workflow = StateGraph(AgentState)
 
 
 # ===================================
-# 31. REGISTER CONTROL NODES
+# 32. DEFINE CONTROL NODES
 # ===================================
 
 CONTROL_NODES = {
@@ -1444,10 +1799,18 @@ CONTROL_NODES = {
     "classify":
         classify_node,
 
+    "finalize_context":
+        finalize_context_node,
+
     "end_call":
         end_call_node
 
 }
+
+
+# ===================================
+# 33. REGISTER CONTROL NODES
+# ===================================
 
 for node_name, node_function in CONTROL_NODES.items():
 
@@ -1461,7 +1824,7 @@ for node_name, node_function in CONTROL_NODES.items():
 
 
 # ===================================
-# 32. REGISTER SPECIALIZED AGENT NODES
+# 34. REGISTER SPECIALIZED AGENTS
 # ===================================
 
 for node_name, node_function in AGENT_NODES.items():
@@ -1476,8 +1839,11 @@ for node_name, node_function in AGENT_NODES.items():
 
 
 # ===================================
-# 33. DEFINE GRAPH ENTRY POINT
+# 35. DEFINE GRAPH ENTRY POINT
 # ===================================
+
+# Every customer message begins with
+# call termination detection.
 
 workflow.add_edge(
 
@@ -1489,7 +1855,7 @@ workflow.add_edge(
 
 
 # ===================================
-# 34. ROUTE CALL TERMINATION
+# 36. ROUTE CALL TERMINATION
 # ===================================
 
 workflow.add_conditional_edges(
@@ -1512,21 +1878,30 @@ workflow.add_conditional_edges(
 
 
 # ===================================
-# 35. ROUTE ACTIVE BUSINESS WORKFLOWS
+# 37. DEFINE CONTEXTUAL ROUTING
 # ===================================
 
-# Generate routes automatically from the
-# centralized business workflow mapping.
+# Generate routes from all specialized
+# agents to support contextual switching.
 
-ACTIVE_WORKFLOW_ROUTES = {
+CONTEXT_ROUTES = {
 
-    workflow_name: workflow_name
+    node_name: node_name
 
-    for workflow_name in WORKFLOW_MAPPING.values()
+    for node_name in AGENT_NODES
 
 }
 
-ACTIVE_WORKFLOW_ROUTES["classify"] = "classify"
+CONTEXT_ROUTES["classify"] = "classify"
+
+CONTEXT_ROUTES["finalize_context"] = (
+    "finalize_context"
+)
+
+
+# ===================================
+# 38. ROUTE ACTIVE WORKFLOWS
+# ===================================
 
 workflow.add_conditional_edges(
 
@@ -1534,13 +1909,13 @@ workflow.add_conditional_edges(
 
     route_active_workflow,
 
-    ACTIVE_WORKFLOW_ROUTES
+    CONTEXT_ROUTES
 
 )
 
 
 # ===================================
-# 36. ROUTE CLASSIFIED INTENTS
+# 39. ROUTE CLASSIFIED INTENTS
 # ===================================
 
 workflow.add_conditional_edges(
@@ -1561,8 +1936,14 @@ workflow.add_conditional_edges(
 
 
 # ===================================
-# 37. CONNECT ALL AGENTS TO END
+# 40. FINALIZE ALL AGENT RESPONSES
 # ===================================
+
+# Previously, each specialized agent
+# connected directly to END.
+#
+# Now, every response passes through
+# the contextual response manager.
 
 for node_name in AGENT_NODES:
 
@@ -1570,9 +1951,22 @@ for node_name in AGENT_NODES:
 
         node_name,
 
-        END
+        "finalize_context"
 
     )
+
+
+# ===================================
+# 41. DEFINE GRAPH TERMINATION
+# ===================================
+
+workflow.add_edge(
+
+    "finalize_context",
+
+    END
+
+)
 
 workflow.add_edge(
 
@@ -1584,17 +1978,17 @@ workflow.add_edge(
 
 
 # ===================================
-# 38. INITIALIZE CONVERSATION MEMORY
+# 42. INITIALIZE CONVERSATION MEMORY
 # ===================================
 
 # Each thread ID maintains its own
-# independent conversation state.
+# conversation and paused workflows.
 
 memory = InMemorySaver()
 
 
 # ===================================
-# 39. COMPILE LANGGRAPH AGENT
+# 43. COMPILE LANGGRAPH AGENT
 # ===================================
 
 agent = workflow.compile(
@@ -1603,20 +1997,40 @@ agent = workflow.compile(
 
 )
 
-print("[AGENT] LangGraph agent initialized successfully.")
+print(
+
+    "[AGENT] LangGraph agent initialized successfully."
+
+)
+
+print(
+
+    "[AGENT] Contextual switching enabled."
+
+)
 
 
 # ===================================
-# 40. DISPLAY AGENT STATUS
+# 44. DISPLAY CONVERSATION STATUS
 # ===================================
 
 def display_agent_status(result):
 
+    print("\n" + "-" * 50)
+
     print(
 
-        "\n[INTENT]",
+        "[INTENT]",
 
         result.get("intent", "")
+
+    )
+
+    print(
+
+        "[PREVIOUS INTENT]",
+
+        result.get("previous_intent", "")
 
     )
 
@@ -1636,7 +2050,10 @@ def display_agent_status(result):
 
     )
 
-    # Display active business workflow information.
+
+    # -----------------------------------
+    # ACTIVE WORKFLOW DETAILS
+    # -----------------------------------
 
     for state_key, workflow_name in WORKFLOW_MAPPING.items():
 
@@ -1666,19 +2083,125 @@ def display_agent_status(result):
 
             )
 
+
+    # -----------------------------------
+    # CONTEXTUAL WORKFLOW DETAILS
+    # -----------------------------------
+
+    paused_workflows = result.get(
+
+        "paused_workflows",
+
+        []
+
+    )
+
+    print(
+
+        "[PAUSED WORKFLOWS]",
+
+        len(paused_workflows)
+
+    )
+
+    for index, paused in enumerate(
+
+        paused_workflows,
+
+        start=1
+
+    ):
+
+        print(
+
+            f"[PAUSED {index}]",
+
+            paused.get("intent", "")
+
+        )
+
+    print(
+
+        "[AWAITING RESUME]",
+
+        result.get("awaiting_resume", False)
+
+    )
+
+    print(
+
+        "[REPEATED ATTEMPTS]",
+
+        result.get("repeated_attempts", 0)
+
+    )
+
+
+    # -----------------------------------
+    # REGISTRATION RESULT
+    # -----------------------------------
+
+    if result.get("intent") == "customer_registration":
+
+        registration = result.get(
+
+            "customer_workflow",
+
+            {}
+
+        )
+
+        print(
+
+            "[REGISTRATION SUCCESS]",
+
+            registration.get(
+
+                "registration_success",
+
+                False
+
+            )
+
+        )
+
+
+    # -----------------------------------
+    # PROFILE UPDATE RESULT
+    # -----------------------------------
+
+    if result.get("intent") == "customer_update":
+
+        update = result.get(
+
+            "update_workflow",
+
+            {}
+
+        )
+
+        print(
+
+            "[UPDATE SUCCESS]",
+
+            update.get("update_success", False)
+
+        )
+
+
     # -----------------------------------
     # SUPPORT TICKET RESULT
     # -----------------------------------
 
-    ticket = result.get(
-
-        "ticket_workflow",
-
-        {}
-
-    )
-
     if result.get("intent") == "support_ticket":
+
+        ticket = result.get(
+
+            "ticket_workflow",
+
+            {}
+
+        )
 
         print(
 
@@ -1696,55 +2219,26 @@ def display_agent_status(result):
 
         )
 
-    # -----------------------------------
-    # CUSTOMER UPDATE RESULT
-    # -----------------------------------
-
-    update = result.get(
-
-        "update_workflow",
-
-        {}
-
-    )
-
-    if result.get("intent") == "customer_update":
-
-        print(
-
-            "[UPDATE SUCCESS]",
-
-            update.get("update_success", False)
-
-        )
 
     # -----------------------------------
-    # APPOINTMENT AND SALES RESULT
+    # APPOINTMENT AND LEAD RESULT
     # -----------------------------------
-
-    business = result.get(
-
-        "business_workflow",
-
-        {}
-
-    )
 
     if result.get("intent") == "business_request":
+
+        business = result.get(
+
+            "business_workflow",
+
+            {}
+
+        )
 
         print(
 
             "[BUSINESS OPERATION]",
 
             business.get("operation", "")
-
-        )
-
-        print(
-
-            "[BUSINESS STEP]",
-
-            business.get("current_step", "")
 
         )
 
@@ -1764,6 +2258,7 @@ def display_agent_status(result):
 
         )
 
+
     # -----------------------------------
     # CALL TERMINATION STATUS
     # -----------------------------------
@@ -1776,18 +2271,20 @@ def display_agent_status(result):
 
     )
 
+    print("-" * 50)
+
 
 # ===================================
-# 41. INDEPENDENT AGENT TESTING
+# 45. INDEPENDENT AGENT TESTING
 # ===================================
 
 if __name__ == "__main__":
 
-    # Initialize all required SQLite tables.
+    # Initialize required databases.
 
     initialize_agent_database()
 
-    # Generate a unique test conversation.
+    # Create an independent test session.
 
     session_id = str(uuid4())
 
@@ -1803,7 +2300,7 @@ if __name__ == "__main__":
 
     print("\n" + "=" * 60)
 
-    print("AI BUSINESS CALLING AGENT")
+    print("CONTEXT-AWARE AI BUSINESS CALLING AGENT")
 
     print("=" * 60)
 
@@ -1821,9 +2318,7 @@ if __name__ == "__main__":
 
         "Support ticket creation",
 
-        "Support ticket status",
-
-        "List support tickets",
+        "Support ticket retrieval",
 
         "Appointment requests",
 
@@ -1835,7 +2330,11 @@ if __name__ == "__main__":
 
         "General company information",
 
-        "Human support requests",
+        "Human support request",
+
+        "Contextual workflow switching",
+
+        "Pause and resume workflows",
 
         "Automatic call termination"
 
@@ -1873,6 +2372,8 @@ if __name__ == "__main__":
 
             ).strip()
 
+            # Exit independent testing.
+
             if customer_message.lower() == "exit":
 
                 break
@@ -1897,7 +2398,7 @@ if __name__ == "__main__":
 
                 )
 
-                # Display AI response.
+                # Display agent response.
 
                 print(
 
@@ -1907,13 +2408,19 @@ if __name__ == "__main__":
 
                 )
 
-                # Display workflow state.
+                # Display internal workflow status.
 
                 display_agent_status(result)
 
-                # Automatically end completed calls.
+                # End automatically when requested.
 
-                if result.get("end_call", False):
+                if result.get(
+
+                    "end_call",
+
+                    False
+
+                ):
 
                     print(
 
@@ -1945,9 +2452,25 @@ if __name__ == "__main__":
 
     finally:
 
-        # Remove identity verification when
-        # the independent test session closes.
+        # Clear verified identity and pending OTPs.
 
         clear_verification(session_id)
+
+        # Remove conversation checkpoints when
+        # supported by the installed LangGraph version.
+
+        delete_thread = getattr(
+
+            memory,
+
+            "delete_thread",
+
+            None
+
+        )
+
+        if callable(delete_thread):
+
+            delete_thread(session_id)
 
         print("\n[AGENT] Session closed.")
