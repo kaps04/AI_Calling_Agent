@@ -1088,3 +1088,44 @@ if __name__ == "__main__":
             print("[STATUS] Original message preserved")
 
         print("-" * 50)
+
+
+# ===================================
+# EXTENDED ORDER ID NORMALIZATION
+# ===================================
+
+_original_normalize_customer_message = normalize_customer_message
+
+
+def normalize_customer_message(
+    text,
+    awaiting_order_id=False
+):
+
+    import re
+
+    # Handle separated digits during order tracking.
+
+    if awaiting_order_id:
+
+        cleaned = text.strip()
+
+        if re.fullmatch(
+            r"[0-9](?:[\s,.-]+[0-9]){2}[.!?]?",
+            cleaned
+        ):
+
+            digits = re.sub(
+                r"[^0-9]",
+                "",
+                cleaned
+            )
+
+            return f"ORD-{digits}"
+
+    # Preserve all previously working behavior.
+
+    return _original_normalize_customer_message(
+        text,
+        awaiting_order_id=awaiting_order_id
+    )

@@ -1,65 +1,166 @@
-
 # ===================================
 # 1. IMPORT LIBRARIES
 # ===================================
 
+import os
+import time
+
+from pathlib import Path
 from faster_whisper import WhisperModel
 
 
 # ===================================
-# 2. LOAD WHISPER MODEL
+# 2. MODEL CONFIGURATION
 # ===================================
 
-# Load a lightweight speech recognition model.
-# Use CPU inference with INT8 quantization.
+MODEL_SIZE = os.getenv("WHISPER_MODEL", "tiny")
 
-print("[STT] Loading Whisper model...")
+DEVICE = "cpu"
 
-model = WhisperModel(
-    "tiny",
-    device="cpu",
-    compute_type="int8"
+COMPUTE_TYPE = "int8"
+
+
+# ===================================
+# 3. INITIALIZE WHISPER MODEL
+# ===================================
+
+print(
+    f"[STT] Loading Whisper model: {MODEL_SIZE}",
+    flush=True
 )
 
-print("[STT] Model loaded successfully.")
+start_time = time.perf_counter()
+
+# Load the model once when the module is imported.
+# Reuse the same model for every transcription.
+
+model = WhisperModel(
+    MODEL_SIZE,
+    device=DEVICE,
+    compute_type=COMPUTE_TYPE,
+    local_files_only=True
+)
+
+loading_time = time.perf_counter() - start_time
+
+print(
+    "[STT] Model loaded successfully.",
+    flush=True
+)
+
+print(
+    f"[STT] Model loading time: {loading_time:.3f} seconds",
+    flush=True
+)
 
 
 # ===================================
-# 3. TRANSCRIBE AUDIO
+# 4. TRANSCRIBE CUSTOMER AUDIO
 # ===================================
 
-def transcribe_audio(filename):
+def transcribe_audio(audio_path):
 
-    print("[STT] Transcribing audio...")
+    # Verify that the audio file exists.
 
-    # Convert the recorded speech into text.
+    audio_file = Path(audio_path)
+
+    if not audio_file.is_file():
+
+        raise FileNotFoundError(
+            f"Audio file not found: {audio_path}"
+        )
+
+    if audio_file.stat().st_size == 0:
+
+        raise ValueError(
+            "Audio file is empty."
+        )
+
+    start_time = time.perf_counter()
+
+    print(
+        "[STT] Transcribing audio...",
+        flush=True
+    )
+
+    # Convert recorded customer speech into text.
 
     segments, info = model.transcribe(
-        str(filename),
+
+        str(audio_file),
+
         language="en",
-        beam_size=1,
-        vad_filter=True
+
+        beam_size=3,
+
+        temperature=0.0,
+
+        condition_on_previous_text=False,
+
+        vad_filter=True,
+
+        vad_parameters={
+            "min_silence_duration_ms": 500,
+            "speech_pad_ms": 300
+        }
     )
 
-    # Combine the transcribed segments
-    # into one complete sentence.
+    # Combine all recognized speech segments.
 
     text = " ".join(
+
         segment.text.strip()
+
         for segment in segments
+
+        if segment.text.strip()
+
+    ).strip()
+
+    latency = time.perf_counter() - start_time
+
+    print(
+        "[STT] Transcription:", text,
+        flush=True
     )
 
-    print("[STT] Transcription:", text)
+    print(
+        f"[STT] Latency: {latency:.3f} seconds",
+        flush=True
+    )
+
+    # Return a string compatible with FastAPI
+    # and the telephone AGI bridge.
 
     return text
 
 
 # ===================================
-# 4. TEST SPEECH RECOGNITION
+# 5. STANDALONE STT TEST
 # ===================================
 
 if __name__ == "__main__":
 
-    text = transcribe_audio("customer.wav")
+    print("\n===================================")
 
-    print("Customer:", text)
+    print("WHISPER SPEECH-TO-TEXT TEST")
+
+    print("===================================\n")
+
+    audio_path = "customer.wav"
+
+    try:
+
+        result = transcribe_audio(audio_path)
+
+        print("\nFinal transcription:", result)
+
+        print("Return type:", type(result).__name__)
+
+        print("\n[TEST] STT executed successfully.")
+
+    except Exception as error:
+
+        print("\n[TEST FAILED]", error)
+
+        raise

@@ -1,86 +1,167 @@
+/* ===================================
+   1. GLOBAL COLOR PALETTE
+=================================== */
+
+:root {
+    --background: #FAF9F6;
+    --surface: #FFFFFF;
+    --charcoal: #222629;
+    --primary: #2C3E50;
+    --accent: #C85A32;
+
+    --success: #2E7D32;
+    --danger: #C62828;
+
+    --text-primary: #2C3E50;
+    --text-secondary: #66717D;
+    --border: #E2E1DC;
+    --surface-muted: #F1EFEA;
+
+    --accent-light: #F7E8E0;
+    --success-light: #E8F3E9;
+    --danger-light: #FCEBEC;
+
+    --sidebar-width: 238px;
+
+    --radius-sm: 8px;
+    --radius-md: 12px;
+    --radius-lg: 18px;
+
+    --shadow-sm: 0 2px 8px rgba(44, 62, 80, 0.05);
+    --shadow-md: 0 8px 24px rgba(44, 62, 80, 0.08);
+
+    --transition: 180ms ease;
+}
+
 
 /* ===================================
-   1. GLOBAL RESET
-   =================================== */
+   2. GLOBAL RESET
+=================================== */
 
 * {
-
     box-sizing: border-box;
 }
 
 html {
-
     min-height: 100%;
-
-    color-scheme: dark;
+    color-scheme: light;
+    scroll-behavior: smooth;
 }
 
 body {
-
     margin: 0;
-
     min-width: 320px;
-
     min-height: 100vh;
 
-    background: #0b1120;
-
-    color: #f1f5f9;
+    background: var(--background);
+    color: var(--text-primary);
 
     font-family:
+        "Inter",
         -apple-system,
         BlinkMacSystemFont,
         "Segoe UI",
         sans-serif;
 
+    font-size: 14px;
+    line-height: 1.6;
+
     -webkit-font-smoothing: antialiased;
 }
 
-
-/* ===================================
-   2. ROOT CONTAINER
-   =================================== */
-
 #root {
-
-    width: 100%;
-
     min-height: 100vh;
+    width: 100%;
+}
+
+h1,
+h2,
+h3,
+h4,
+p {
+    margin-top: 0;
 }
 
 
 /* ===================================
-   3. GLOBAL INPUT AND BUTTON STYLING
-   =================================== */
+   3. BUTTONS AND INPUTS
+=================================== */
 
 button,
-input {
-
+input,
+select,
+textarea {
     font: inherit;
 }
 
 button {
-
     cursor: pointer;
+    transition:
+        background var(--transition),
+        opacity var(--transition),
+        transform var(--transition);
 }
 
 button:disabled {
-
-    opacity: 0.5;
-
+    opacity: 0.45;
     cursor: not-allowed;
 }
 
-button:focus-visible {
+button:not(:disabled):active {
+    transform: translateY(1px);
+}
 
-    outline: 2px solid #60a5fa;
-
+button:focus-visible,
+input:focus-visible,
+select:focus-visible {
+    outline: 2px solid var(--accent);
     outline-offset: 3px;
 }
 
+input[type="checkbox"] {
+    accent-color: var(--accent);
+    width: 17px;
+    height: 17px;
+    cursor: pointer;
+}
+
+
+/* ===================================
+   4. SCROLLBAR
+=================================== */
+
+* {
+    scrollbar-width: thin;
+    scrollbar-color: #C5C9C9 transparent;
+}
+
+::-webkit-scrollbar {
+    width: 7px;
+    height: 7px;
+}
+
+::-webkit-scrollbar-thumb {
+    background: #C5C9C9;
+    border-radius: 10px;
+}
+
 ::selection {
-
-    background: #2563eb;
-
+    background: var(--accent);
     color: white;
+}
+
+
+/* ===================================
+   5. ACCESSIBILITY
+=================================== */
+
+@media (prefers-reduced-motion: reduce) {
+
+    *,
+    *::before,
+    *::after {
+        animation: none !important;
+        transition: none !important;
+        scroll-behavior: auto !important;
+    }
 }

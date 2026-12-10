@@ -7,7 +7,7 @@ import { useState, useEffect, useRef } from "react";
 import { recordUntilSilence } from "./audioRecorder.js";
 
 import "./App.css";
-
+import TelephonyPanel from "./components/TelephonyPanel.jsx";
 
 // ===================================
 // 2. DEFINE CONFIGURATION
@@ -140,7 +140,95 @@ function App() {
     // -----------------------------------
 
     const [activeTab, setActiveTab] = useState("live");
+    // ===================================
+// TELEPHONE ANALYTICS
+// ===================================
 
+const [telephoneAnalytics, setTelephoneAnalytics] =
+    useState(null);
+
+
+// ===================================
+// MONITOR TELEPHONE ANALYTICS
+// ===================================
+
+useEffect(() => {
+
+    if (!backendOnline) {
+
+        setTelephoneAnalytics(null);
+
+        return;
+    }
+
+    let cancelled = false;
+
+    let busy = false;
+
+    const controller = new AbortController();
+
+    async function refreshTelephoneAnalytics() {
+
+        if (busy) return;
+
+        busy = true;
+
+        try {
+
+            const response = await fetch(
+
+                `${API_URL}/telephony/analytics`,
+
+                {
+                    signal: controller.signal
+                }
+
+            );
+
+            if (!response.ok) {
+
+                throw new Error(
+                    "Telephone analytics unavailable."
+                );
+            }
+
+            const data = await response.json();
+
+            if (!cancelled) {
+
+                setTelephoneAnalytics(data);
+            }
+
+        } catch {
+
+            if (!cancelled) {
+
+                setTelephoneAnalytics(null);
+            }
+
+        } finally {
+
+            busy = false;
+        }
+    }
+
+    refreshTelephoneAnalytics();
+
+    const interval = setInterval(
+        refreshTelephoneAnalytics,
+        5000
+    );
+
+    return () => {
+
+        cancelled = true;
+
+        controller.abort();
+
+        clearInterval(interval);
+    };
+
+}, [backendOnline]);
 
     // ===================================
     // 4. DEFINE REFERENCES
@@ -2034,530 +2122,858 @@ function App() {
     // 26. BUILD USER INTERFACE
     // ===================================
 
+      // ===================================
+    // 26. BUILD USER INTERFACE
+    // ===================================
+
     return (
 
         <div className="dashboard">
 
-            {/* HEADER */}
-
-            <header className="header">
-
-                <div>
-
-                    <h1>AI Business Calling Agent</h1>
-
-                    <p>
-
-                        Intelligent Customer Support System
-
-                    </p>
-
-                </div>
-
-                <span className={
-
-                    backendOnline
-
-                        ? "status online"
-
-                        : "status offline"
-
-                }>
-
-                    {backendOnline
-
-                        ? "Backend Online"
-
-                        : "Backend Offline"}
-
-                </span>
-
-            </header>
-
-
-            {/* NAVIGATION */}
-
-            <nav className="dashboard-tabs">
-
-                <button
-
-                    className={activeTab === "live"
-
-                        ? "tab-button selected"
-
-                        : "tab-button"}
-
-                    onClick={() => setActiveTab("live")}
-
-                >
-
-                    Live Conversation
-
-                </button>
-
-                <button
-
-                    className={activeTab === "analytics"
-
-                        ? "tab-button selected"
-
-                        : "tab-button"}
-
-                    onClick={() => {
-
-                        setActiveTab("analytics");
-
-                        refreshDashboard();
-
-                    }}
-
-                >
-
-                    Analytics
-
-                </button>
-
-                <button
-
-                    className={activeTab === "history"
-
-                        ? "tab-button selected"
-
-                        : "tab-button"}
-
-                    onClick={() => {
-
-                        setActiveTab("history");
-
-                        refreshDashboard();
-
-                    }}
-
-                >
-
-                    Call History
-
-                </button>
-
-            </nav>
-
-
-            {/* LATENCY MONITORING */}
-
-            <section className="metrics">
-
-                <div className="metric-card">
-
-                    <p>STT Latency</p>
-
-                    <h2>{formatLatency(sttLatency)} s</h2>
-
-                </div>
-
-                <div className="metric-card">
-
-                    <p>API Latency</p>
-
-                    <h2>{formatLatency(latency)} s</h2>
-
-                </div>
-
-                <div className="metric-card">
-
-                    <p>TTS Latency</p>
-
-                    <h2>{formatLatency(ttsLatency)} s</h2>
-
-                </div>
-
-            </section>
-
-
-            {/* LIVE SESSION INDICATOR */}
-
-            {callActive && activeTab !== "live" && (
-
-                <div className="active-call-banner">
-
-                    <span>
-
-                        Voice call active · {formatDuration(callDuration)}
-
-                    </span>
-
-                    <button
-
-                        className="stop-recording"
-
-                        onClick={endCall}
-
-                    >
-
-                        End Call
-
-                    </button>
-
-                </div>
-
-            )}
-
-
-            {/* LIVE CONVERSATION TAB */}
-
-            {activeTab === "live" && (
-
-                <>
-
-                    <section className="voice-panel">
-
-                        <div className={
-
-                            callActive
-
-                                ? "microphone-icon call-active"
-
-                                : "microphone-icon"
-
-                        }>
-
-                            <svg
-
-                                width="38"
-
-                                height="38"
-
-                                viewBox="0 0 24 24"
-
-                                fill="none"
-
-                                stroke="currentColor"
-
-                                strokeWidth="1.8"
-
-                                strokeLinecap="round"
-
-                                strokeLinejoin="round"
-
-                                aria-hidden="true"
-
-                            >
-
-                                <rect
-
-                                    x="9"
-
-                                    y="2"
-
-                                    width="6"
-
-                                    height="13"
-
-                                    rx="3"
-
-                                />
-
-                                <path d="M5 10v2a7 7 0 0 0 14 0v-2" />
-
-                                <path d="M12 19v3M8 22h8" />
-
-                            </svg>
-
-                        </div>
-
-                        <h2>AI Customer Assistant</h2>
-
-                        <div className="call-duration">
-
-                            {formatDuration(callDuration)}
-
-                        </div>
-
-                        <p className="voice-status" role="status">
-
-                            {voiceStatus}
-
-                        </p>
-
-
-                        {/* MICROPHONE ENERGY */}
-
-                        <div className="energy-meter">
-
-                            <div
-
-                                className="energy-fill"
-
-                                style={{
-
-                                    width: `${Math.min(
-
-                                        audioEnergy * 1000,
-
-                                        100
-
-                                    )}%`
-
-                                }}
-
-                            />
-
-                        </div>
-
-
-                        {/* DETECTED INTENT */}
-
-                        <p className="detected-intent">
-
-                            Detected Intent:{" "}
-
-                            {formatIntent(intent)}
-
-                        </p>
-
-
-                        {/* VOICE CONTROLS */}
-
-                        <div className="voice-controls">
-
-                            <button
-
-                                className="start-recording"
-
-                                onClick={startCall}
-
-                                disabled={
-
-                                    callActive ||
-
-                                    loading ||
-
-                                    !backendOnline
-
-                                }
-
-                            >
-
-                                Start Call
-
-                            </button>
-
-                            <button
-
-                                className="stop-recording"
-
-                                onClick={endCall}
-
-                                disabled={!callActive}
-
-                            >
-
-                                End Call
-
-                            </button>
-
-                        </div>
-
-                        <label className="voice-option">
-
-                            <input
-
-                                type="checkbox"
-
-                                checked={voiceEnabled}
-
-                                disabled={callActive || loading}
-
-                                onChange={event =>
-
-                                    setVoiceEnabled(
-
-                                        event.target.checked
-
-                                    )
-
-                                }
-
-                            />
-
-                            Enable spoken responses for text chat
-
-                        </label>
-
-                    </section>
-
-
-                    {/* LIVE CONVERSATION TRANSCRIPT */}
-
-                    <section className="chat-container">
-
-                        <div className="chat-header">
-
-                            <h2>Live Conversation</h2>
-
-                            <button
-
-                                onClick={newConversation}
-
-                                disabled={callActive || loading}
-
-                            >
-
-                                New Conversation
-
-                            </button>
-
-                        </div>
-
-                        <div className="messages">
-
-                            {messages.map((item, index) => (
-
-                                <div
-
-                                    key={index}
-
-                                    className={`message ${item.role}`}
-
-                                >
-
-                                    <span className="message-role">
-
-                                        {item.role === "agent"
-
-                                            ? "AI Agent"
-
-                                            : item.source === "voice"
-
-                                                ? "Customer · Voice"
-
-                                                : "Customer"}
-
-                                    </span>
-
-                                    <p>{item.text}</p>
-
-                                </div>
-
-                            ))}
-
-                            {loading && (
-
-                                <div className="message agent">
-
-                                    {voiceStatus}
-
-                                </div>
-
-                            )}
-
-                            <div ref={messagesEndRef} />
-
-                        </div>
-
-
-                        {/* ERROR DISPLAY */}
-
-                        {error && (
-
-                            <p className="error" role="alert">
-
-                                {error}
-
-                            </p>
-
-                        )}
-
-
-                        {/* TEXT INPUT */}
-
-                        <form
-
-                            className="input-container"
-
-                            onSubmit={sendMessage}
-
+            {/* ===================================
+                26.1. SIDEBAR
+            =================================== */}
+
+            <aside className="sidebar">
+
+                <div className="brand">
+
+                    <div className="brand-icon">
+
+                        <svg
+                            width="26"
+                            height="26"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="1.8"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            aria-hidden="true"
                         >
+                            <path d="M2 12h4l3-8 5 16 3-8h5" />
+                        </svg>
 
-                            <input
+                    </div>
 
-                                type="text"
+                    <div>
 
-                                placeholder="Enter your message..."
+                        <h2>CALL / AI</h2>
 
-                                value={message}
+                        <p>Business Calling Agent</p>
 
-                                onChange={event =>
+                    </div>
 
-                                    setMessage(event.target.value)
+                </div>
 
-                                }
+                <p className="sidebar-label">
 
-                                disabled={callActive || loading}
-
-                            />
-
-                            <button
-
-                                type="submit"
-
-                                disabled={
-
-                                    callActive ||
-
-                                    loading ||
-
-                                    !backendOnline
-
-                                }
-
-                            >
-
-                                Send
-
-                            </button>
-
-                        </form>
-
-                    </section>
-
-                </>
-
-            )}
-
-
-            {/* ANALYTICS TAB */}
-
-            {activeTab === "analytics" &&
-
-                renderAnalytics()}
-
-
-            {/* HISTORY TAB */}
-
-            {activeTab === "history" &&
-
-                renderCallHistory()}
-
-
-            {/* FOOTER */}
-
-            <footer>
-
-                Session: {sessionId || "Not started"}
-
-                <p>
-
-                    Qwen | LangGraph | FastAPI |
-
-                    Whisper | Piper | SQLite
+                    Workspace
 
                 </p>
 
-            </footer>
+                <nav
+                    className="dashboard-tabs"
+                    aria-label="Dashboard navigation"
+                >
+
+                    <button
+
+                        className={
+                            activeTab === "live"
+                                ? "tab-button selected"
+                                : "tab-button"
+                        }
+
+                        aria-pressed={activeTab === "live"}
+
+                        onClick={() => setActiveTab("live")}
+
+                    >
+
+                        <span className="nav-icon">
+
+                            <svg width="19" height="19"
+                                viewBox="0 0 24 24"
+                                fill="none"
+                                stroke="currentColor"
+                                strokeWidth="1.7"
+                                aria-hidden="true">
+
+                                <path d="M21 11.5a8.4 8.4 0 0 1-9 8.5
+                                10 10 0 0 1-3-.5L3 21l1.5-5
+                                A8.5 8.5 0 1 1 21 11.5Z" />
+
+                            </svg>
+
+                        </span>
+
+                        Live Conversation
+
+                    </button>
+
+
+                    <button
+
+                        className={
+                            activeTab === "telephone"
+                                ? "tab-button selected"
+                                : "tab-button"
+                        }
+
+                        aria-pressed={activeTab === "telephone"}
+
+                        onClick={() =>
+                            setActiveTab("telephone")
+                        }
+
+                    >
+
+                        <span className="nav-icon">
+
+                            <svg width="19" height="19"
+                                viewBox="0 0 24 24"
+                                fill="none"
+                                stroke="currentColor"
+                                strokeWidth="1.7"
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                                aria-hidden="true">
+
+                                <path d="M22 16.9v3a2 2 0 0 1-2.2 2
+                                A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1
+                                4.1 2h3a2 2 0 0 1 2 1.7l.5 3.4
+                                a2 2 0 0 1-.6 2L7.8 10.3a16 16 0
+                                0 0 5.9 5.9l1.2-1.2a2 2 0 0 1
+                                2-.6l3.4.5a2 2 0 0 1 1.7 2Z" />
+
+                            </svg>
+
+                        </span>
+
+                        Telephone
+
+                    </button>
+
+
+                    <button
+
+                        className={
+                            activeTab === "analytics"
+                                ? "tab-button selected"
+                                : "tab-button"
+                        }
+
+                        aria-pressed={activeTab === "analytics"}
+
+                        onClick={() => {
+
+                            setActiveTab("analytics");
+
+                            refreshDashboard();
+
+                        }}
+
+                    >
+
+                        <span className="nav-icon">
+
+                            <svg width="19" height="19"
+                                viewBox="0 0 24 24"
+                                fill="none"
+                                stroke="currentColor"
+                                strokeWidth="1.7"
+                                strokeLinecap="round"
+                                aria-hidden="true">
+
+                                <path d="M4 19V12M10 19V5
+                                M16 19V9M22 19H2" />
+
+                            </svg>
+
+                        </span>
+
+                        Analytics
+
+                    </button>
+
+
+                    <button
+
+                        className={
+                            activeTab === "history"
+                                ? "tab-button selected"
+                                : "tab-button"
+                        }
+
+                        aria-pressed={activeTab === "history"}
+
+                        onClick={() => {
+
+                            setActiveTab("history");
+
+                            refreshDashboard();
+
+                        }}
+
+                    >
+
+                        <span className="nav-icon">
+
+                            <svg width="19" height="19"
+                                viewBox="0 0 24 24"
+                                fill="none"
+                                stroke="currentColor"
+                                strokeWidth="1.7"
+                                strokeLinecap="round"
+                                aria-hidden="true">
+
+                                <circle cx="12" cy="12" r="9" />
+
+                                <path d="M12 7v5l3 2" />
+
+                            </svg>
+
+                        </span>
+
+                        Call History
+
+                    </button>
+
+                </nav>
+
+
+                
+
+            </aside>
+
+
+            {/* ===================================
+                26.2. MAIN WORKSPACE
+            =================================== */}
+
+            <main className="workspace">
+
+                <header className="header">
+
+                    <div>
+
+                        <div className="eyebrow">
+
+                            Customer Operations
+
+                        </div>
+
+                        <h1>
+
+                            {
+                                activeTab === "telephone"
+                                    ? "Telephone Management"
+
+                                    : activeTab === "analytics"
+                                        ? "Business Analytics"
+
+                                        : activeTab === "history"
+                                            ? "Conversation History"
+
+                                            : "AI Calling Workspace"
+                            }
+
+                        </h1>
+
+                        <p>
+
+                            Intelligent customer support,
+                            voice and business automation.
+
+                        </p>
+
+                    </div>
+
+                    <div className="header-actions">
+
+                        <span className={
+                            backendOnline
+                                ? "status online"
+                                : "status offline"
+                        }>
+
+                            {backendOnline
+                                ? "System Online"
+                                : "System Offline"}
+
+                        </span>
+
+                    </div>
+
+                </header>
+
+
+                {/* ===================================
+                    26.3. TELEPHONE OVERVIEW
+                =================================== */}
+
+                <p className="section-label">
+
+                    Telephone Overview
+
+                </p>
+
+                <section
+                    className="overview-grid"
+                    aria-label="Telephone statistics"
+                >
+
+                    <div className="metric-card">
+
+                        <p>Total SIP Calls</p>
+
+                        <h2>
+                            {telephoneAnalytics?.total_calls ?? "—"}
+                        </h2>
+
+                        <small>Recorded telephone sessions</small>
+
+                    </div>
+
+                    <div className="metric-card">
+
+                        <p>Inbound Calls</p>
+
+                        <h2>
+                            {telephoneAnalytics?.inbound_calls ?? "—"}
+                        </h2>
+
+                        <small>Incoming SIP conversations</small>
+
+                    </div>
+
+                    <div className="metric-card">
+
+                        <p>Outbound Calls</p>
+
+                        <h2>
+                            {telephoneAnalytics?.outbound_calls ?? "—"}
+                        </h2>
+
+                        <small>Agent-initiated calls</small>
+
+                    </div>
+
+                    <div className="metric-card highlight">
+
+                        <p>Active Sessions</p>
+
+                        <h2>
+                            {telephoneAnalytics?.active_calls ?? "—"}
+                        </h2>
+
+                        <small>Recorded open SIP sessions</small>
+
+                    </div>
+
+                </section>
+
+
+                {/* ===================================
+                    26.4. PERFORMANCE METRICS
+                =================================== */}
+
+                <p className="section-label">
+
+                    AI Performance
+
+                </p>
+
+                <section className="metrics">
+
+                    <div className="metric-card">
+
+                        <p>Speech Recognition</p>
+
+                        <h2>
+
+                            {sttLatency
+                                ? `${Math.round(sttLatency * 1000)} ms`
+                                : "—"}
+
+                        </h2>
+
+                        <small>Whisper STT</small>
+
+                    </div>
+
+                    <div className="metric-card">
+
+                        <p>Agent Response</p>
+
+                        <h2>
+
+                            {latency
+                                ? `${Math.round(latency * 1000)} ms`
+                                : "—"}
+
+                        </h2>
+
+                        <small>Qwen · LangGraph</small>
+
+                    </div>
+
+                    <div className="metric-card">
+
+                        <p>Speech Synthesis</p>
+
+                        <h2>
+
+                            {ttsLatency
+                                ? `${Math.round(ttsLatency * 1000)} ms`
+                                : "—"}
+
+                        </h2>
+
+                        <small>Piper TTS</small>
+
+                    </div>
+
+                </section>
+
+
+                {/* ===================================
+                    26.5. ACTIVE BROWSER CALL
+                =================================== */}
+
+                {callActive && activeTab !== "live" && (
+
+                    <div className="active-call-banner">
+
+                        <span>
+
+                            Browser voice call active ·{" "}
+
+                            {formatDuration(callDuration)}
+
+                        </span>
+
+                        <button
+
+                            className="stop-recording"
+
+                            onClick={endCall}
+
+                        >
+
+                            End Call
+
+                        </button>
+
+                    </div>
+
+                )}
+
+
+                {/* ===================================
+                    26.6. LIVE CONVERSATION
+                =================================== */}
+
+                {activeTab === "live" && (
+
+                    <div className="live-grid">
+
+                        {/* CONVERSATION TRANSCRIPT */}
+
+                        <section className="chat-container">
+
+                            <div className="chat-header">
+
+                                <div>
+
+                                    <h2>Live Conversation</h2>
+
+                                    <small className="muted-text">
+
+                                        Browser AI assistant
+
+                                    </small>
+
+                                </div>
+
+                                <button
+
+                                    onClick={newConversation}
+
+                                    disabled={callActive || loading}
+
+                                >
+
+                                    + New Conversation
+
+                                </button>
+
+                            </div>
+
+
+                            <div
+                                className="messages"
+                                role="log"
+                                aria-live="polite"
+                            >
+
+                                {messages.map((item, index) => (
+
+                                    <div
+
+                                        key={index}
+
+                                        className={`message ${item.role}`}
+
+                                    >
+
+                                        <span className="message-role">
+
+                                            {item.role === "agent"
+
+                                                ? "AI Assistant"
+
+                                                : item.source === "voice"
+
+                                                    ? "Customer · Voice"
+
+                                                    : "Customer"}
+
+                                        </span>
+
+                                        <p>{item.text}</p>
+
+                                    </div>
+
+                                ))}
+
+                                {loading && (
+
+                                    <div className="message agent">
+
+                                        <span className="message-role">
+
+                                            AI Assistant
+
+                                        </span>
+
+                                        {voiceStatus}
+
+                                    </div>
+
+                                )}
+
+                                <div ref={messagesEndRef} />
+
+                            </div>
+
+
+                            {error && (
+
+                                <p
+                                    className="error"
+                                    role="alert"
+                                >
+
+                                    {error}
+
+                                </p>
+
+                            )}
+
+
+                            <form
+
+                                className="input-container"
+
+                                onSubmit={sendMessage}
+
+                            >
+
+                                <input
+
+                                    type="text"
+
+                                    aria-label="Customer message"
+
+                                    placeholder="Type your message..."
+
+                                    value={message}
+
+                                    onChange={event =>
+                                        setMessage(event.target.value)
+                                    }
+
+                                    disabled={
+                                        callActive ||
+                                        loading ||
+                                        !backendOnline
+                                    }
+
+                                />
+
+                                <button
+
+                                    type="submit"
+
+                                    disabled={
+
+                                        callActive ||
+
+                                        loading ||
+
+                                        !backendOnline ||
+
+                                        !message.trim()
+
+                                    }
+
+                                >
+
+                                    Send
+
+                                </button>
+
+                            </form>
+
+                        </section>
+
+
+                        {/* BROWSER VOICE CONSOLE */}
+
+                        <section className="voice-panel">
+
+                            <div className={
+
+                                callActive
+
+                                    ? "microphone-icon call-active"
+
+                                    : "microphone-icon"
+
+                            }>
+
+                                <svg
+
+                                    width="34"
+
+                                    height="34"
+
+                                    viewBox="0 0 24 24"
+
+                                    fill="none"
+
+                                    stroke="currentColor"
+
+                                    strokeWidth="1.7"
+
+                                    strokeLinecap="round"
+
+                                    strokeLinejoin="round"
+
+                                    aria-hidden="true"
+
+                                >
+
+                                    <rect
+
+                                        x="9"
+                                        y="2"
+                                        width="6"
+                                        height="13"
+                                        rx="3"
+
+                                    />
+
+                                    <path d="M5 10v2a7 7 0 0 0 14 0v-2" />
+
+                                    <path d="M12 19v3M8 22h8" />
+
+                                </svg>
+
+                            </div>
+
+
+                            <h2>Voice Assistant</h2>
+
+                            <div className="call-duration">
+
+                                {formatDuration(callDuration)}
+
+                            </div>
+
+                            <p
+                                className="voice-status"
+                                role="status"
+                            >
+
+                                {voiceStatus}
+
+                            </p>
+
+
+                            <div
+
+                                className="energy-meter"
+
+                                aria-label="Microphone activity"
+
+                            >
+
+                                <div
+
+                                    className="energy-fill"
+
+                                    style={{
+
+                                        width: `${Math.min(
+                                            Math.max(audioEnergy * 1000, 0),
+                                            100
+                                        )}%`
+
+                                    }}
+
+                                />
+
+                            </div>
+
+
+                            <p className="detected-intent">
+
+                                Intent: {formatIntent(intent)}
+
+                            </p>
+
+
+                            <div className="voice-controls">
+
+                                <button
+
+                                    className="start-recording"
+
+                                    onClick={startCall}
+
+                                    disabled={
+
+                                        callActive ||
+
+                                        loading ||
+
+                                        !backendOnline
+
+                                    }
+
+                                >
+
+                                    Start Call
+
+                                </button>
+
+                                <button
+
+                                    className="stop-recording"
+
+                                    onClick={endCall}
+
+                                    disabled={!callActive}
+
+                                >
+
+                                    End Call
+
+                                </button>
+
+                            </div>
+
+
+                            <label className="voice-option">
+
+                                <input
+
+                                    type="checkbox"
+
+                                    checked={voiceEnabled}
+
+                                    disabled={callActive || loading}
+
+                                    onChange={event =>
+
+                                        setVoiceEnabled(
+                                            event.target.checked
+                                        )
+
+                                    }
+
+                                />
+
+                                Enable spoken responses for text chat
+
+                            </label>
+
+                        </section>
+
+                    </div>
+
+                )}
+
+
+                {/* ===================================
+                    26.7. SIP TELEPHONE MANAGEMENT
+                =================================== */}
+
+                <div hidden={activeTab !== "telephone"}>
+
+                    <TelephonyPanel />
+
+                </div>
+
+
+                {/* ===================================
+                    26.8. BUSINESS ANALYTICS
+                =================================== */}
+
+                {activeTab === "analytics" &&
+
+                    renderAnalytics()}
+
+
+                {/* ===================================
+                    26.9. CALL HISTORY
+                =================================== */}
+
+                {activeTab === "history" &&
+
+                    renderCallHistory()}
+
+
+                {/* ===================================
+                    26.10. FOOTER
+                =================================== */}
+
+                <footer>
+
+                    <span>
+
+                        Session: {sessionId || "Not started"}
+
+                    </span>
+
+                    <p>
+
+                        Qwen · LangGraph · FastAPI · Whisper ·
+                        Piper · SQLite · Asterisk
+
+                    </p>
+
+                </footer>
+
+            </main>
 
         </div>
 
     );
+
 }
 
 
