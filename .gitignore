@@ -1,23 +1,100 @@
-# Environment and secrets
-.env
-.env.*
+# ===================================
+# 1. PYTHON ENVIRONMENT
+# ===================================
 
-# Python
 .venv/
 venv/
+env/
 __pycache__/
 *.pyc
+*.pyo
+.pytest_cache/
 
-# Databases
+
+# ===================================
+# 2. ENVIRONMENT AND CREDENTIALS
+# ===================================
+
+.env
+.env.*
+!.env.example
+
+*.pem
+*.key
+
+
+# ===================================
+# 3. DATABASE FILES
+# ===================================
+
 *.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
 *.sqlite3
 
-# Vector database
+
+# ===================================
+# 4. VECTOR DATABASE
+# ===================================
+
 vector_db/
 
-# Audio recordings
-*.wav
 
-# Downloaded voice models
+# ===================================
+# 5. AUDIO RECORDINGS
+# ===================================
+
+*.wav
+*.mp3
+*.ogg
+*.webm
+*.m4a
+
+
+# ===================================
+# 6. DOWNLOADED AI MODELS
+# ===================================
+
 voices/*.onnx
 voices/*.onnx.json
+models/
+
+
+# ===================================
+# 7. TEMPORARY AND BACKUP FILES
+# ===================================
+
+*.bak
+*.backup
+*.tmp
+*.log
+
+
+# ===================================
+# 8. FRONTEND
+# ===================================
+
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+
+
+# ===================================
+# 9. IDE AND OPERATING SYSTEM
+# ===================================
+
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+
+# ===================================
+# 10. TEST COVERAGE
+# ===================================
+
+.coverage
+htmlcov/
+coverage/
